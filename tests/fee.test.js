@@ -1,0 +1,52 @@
+import {spawn} from 'child_process'; import assert from 'assert';
+const PORT=8110, BASE='http://127.0.0.1:'+PORT, DIR='/tmp/spx-fee-'+Date.now();
+const srv=spawn('node',['server.js'],{env:{...process.env,PORT,DATA_DIR:DIR,SEED_TEST:'1',INTEGRATION_KEY:'test-only-key-0123456789'},stdio:['ignore','pipe','pipe']}); let log=''; srv.stdout.on('data',d=>log+=d); srv.stderr.on('data',d=>log+=d);
+for(let i=0;i<60&&!log.includes('SPX GYM OS on');i++) await new Promise(r=>setTimeout(r,500));
+let pass=0,fail=0; const t=async(n,f)=>{ try{ await f(); console.log('PASS',n); pass++ }catch(e){ console.log('FAIL',n,'->',e.message); fail++ } };
+const H={'x-requested-with':'spx','content-type':'application/json'};
+async function login(email,pw='demo1234'){ const r=await fetch(BASE+'/api/login',{method:'POST',headers:H,body:JSON.stringify({email,password:pw})}); assert(r.ok,'login '+email); return r.headers.get('set-cookie').split(';')[0]; }
+const call=async(ck,m,p,b)=>{ const r=await fetch(BASE+'/api'+p,{method:m,headers:{...H,cookie:ck},body:b&&m!=='GET'?JSON.stringify(b):undefined}); let j={}; try{j=await r.json()}catch{} return {s:r.status,j}; };
+const A=await login('owner.a@demo.test'), SA=await login('staff.a@demo.test');
+const plans=(await call(A,'GET','/plans')).j; const plan=plans.find(p=>p.duration_days===30)||plans[0];
+const mem=async()=> (await call(A,'GET','/members')).j; let M=(await mem()).find(m=>m.plan_name)||(await mem())[0];
+await t('Effective fee = plan price (per 30 days) when no custom fee',async()=>{ const d=(await call(A,'GET','/members/'+M.id)).j.member; assert.equal(d.custom_monthly_fee_paise,null); assert(d.effective_monthly_fee_paise>0); });
+await t('Staff cannot set fee (403), member field unchanged',async()=>{ assert.equal((await call(SA,'PATCH','/members/'+M.id,{custom_monthly_fee:900})).s,403); assert.equal((await call(A,'GET','/members/'+M.id)).j.custom_monthly_fee_paise,null); });
+await t('Validation: 0, negative, text, huge, 3 decimals refused with clear message',async()=>{ for(const v of [0,-5,'abc',999999999,'10.123']){ const r=await call(A,'PATCH','/members/'+M.id,{custom_monthly_fee:v}); assert.equal(r.s,400,String(v)); assert(r.j.error&&r.j.error.length>5); } });
+await t('Owner sets 1200 -> effective fee 1200, audit has who/old/new',async()=>{ assert.equal((await call(A,'PATCH','/members/'+M.id,{custom_monthly_fee:1200})).s,200); const d=(await call(A,'GET','/members/'+M.id)).j.member; assert.equal(d.custom_monthly_fee_paise,120000); assert.equal(d.effective_monthly_fee_paise,120000); const a=(await call(A,'GET','/audit')).j.find(x=>x.action==='MEMBER_FEE_CHANGED'); assert(a,'audit'); assert(JSON.stringify(a).includes('120000')); });
+await t('Renew prefills with custom fee; past payments unchanged',async()=>{ const before=(await call(A,'GET','/payments')).j; const r=await call(A,'POST',`/members/${M.id}/renew`,{plan_id:plan.id,payment_status:'pending'}); assert.equal(r.s,200,JSON.stringify(r.j)); const after=(await call(A,'GET','/payments')).j; const added=after.filter(p=>!before.find(b=>b.id===p.id)); assert.equal(added.length,1); assert.equal(added[0].amount_paise,120000*Math.max(1,Math.round(plan.duration_days/30))); for(const b of before){ assert.equal(after.find(x=>x.id===b.id).amount_paise,b.amount_paise); } });
+await t('Pending shows custom amount on dashboard; paid manually -> receipt',async()=>{ const d=(await call(A,'GET','/dashboard?range=month')).j; assert(d.pending_amount_paise>=120000); const pend=(await call(A,'GET','/payments')).j.find(p=>p.status==='pending'&&p.amount_paise>=120000); assert(pend); const r=await call(A,'POST','/payments/manual',{member_id:M.id,amount_rupees:1200,method:'cash'}); assert.equal(r.s,200); const rc=await call(A,'GET','/payments/'+r.j.id+'/receipt'); assert.equal(rc.s,200); assert(rc.j.receipt_no); });
+await t('Clearing the fee goes back to plan price and is audited',async()=>{ assert.equal((await call(A,'PATCH','/members/'+M.id,{custom_monthly_fee:null})).s,200); const d=(await call(A,'GET','/members/'+M.id)).j.member; assert.equal(d.custom_monthly_fee_paise,null); const n=(await call(A,'GET','/audit')).j.filter(x=>x.action==='MEMBER_FEE_CHANGED').length; assert.equal(n,2); });
+await t('Unchanged fee save does not create audit noise',async()=>{ await call(A,'PATCH','/members/'+M.id,{custom_monthly_fee:null}); assert.equal((await call(A,'GET','/audit')).j.filter(x=>x.action==='MEMBER_FEE_CHANGED').length,2); });
+await t('CSV includes custom and effective fee columns',async()=>{ await call(A,'PATCH','/members/'+M.id,{custom_monthly_fee:1500}); const r=await fetch(BASE+'/api/members/export.csv',{headers:{...H,cookie:A}}); const txt=await r.text(); assert(/Custom monthly fee/.test(txt.split('\n')[0])&&/Effective monthly fee/.test(txt.split('\n')[0])); assert(txt.includes('1500')); });
+await t('Staff cannot export CSV or decide refunds (owner only)',async()=>{ assert.equal((await fetch(BASE+'/api/members/export.csv',{headers:{...H,cookie:SA}})).status,403); assert.equal((await call(SA,'POST','/payments/x/refund-decision',{approve:true})).s,403); });
+await t('Owner creates member with custom fee; staff cannot',async()=>{ const b={full_name:'Fee Tester',whatsapp_number:'+919811100001',plan_id:plan.id,custom_monthly_fee:800}; assert.equal((await call(SA,'POST','/members',b)).s,403); const r=await call(A,'POST','/members',b); assert.equal(r.s,200,JSON.stringify(r.j)); assert.equal((await call(A,'GET','/members/'+r.j.id)).j.member.custom_monthly_fee_paise,80000); });
+await t('Dashboard Today/Yesterday/Week/Month count past-dated payments correctly (IST)',async()=>{
+  const x=(await mem())[1]; const D=async r=>(await call(A,'GET','/dashboard?range='+r)).j.revenue;
+  const b={t:await D('today'),y:await D('yesterday'),w:await D('week'),m:await D('month')};
+  const pay=async(amt,days)=>{ const r=await call(A,'POST','/payments/manual',{member_id:x.id,amount_rupees:amt,method:'cash'}); assert.equal(r.s,200); const q=await call(A,'POST','/_test/backdate',{payment_id:r.j.id,days_ago:days}); assert.equal(q.s,200,JSON.stringify(q.j)); };
+  await pay(100,0); await pay(200,1); await pay(400,3);
+  const a={t:await D('today'),y:await D('yesterday'),w:await D('week'),m:await D('month')};
+  assert.equal(a.t-b.t,10000,'today '+JSON.stringify([b,a])); assert.equal(a.y-b.y,20000,'yesterday'); assert.equal(a.w-b.w,70000,'week'); 
+  const dom=parseInt(new Date(Date.now()+19800000).toISOString().slice(8,10),10); const expM=dom>=4?70000:dom>=2?30000:10000; assert.equal(a.m-b.m,expM,'month dom='+dom);
+});
+await t('Attendance list shows open_status for a visit with no check-out',async()=>{ const x=(await mem())[2]; assert.equal((await call(A,'POST','/attendance/manual',{member_id:x.id,direction:'in'})).s,200); const l=(await call(A,'GET','/attendance')).j.rows; const v=l.find(r=>r.member_code===x.member_code); assert(v&&v.open_status==='inside'&&!v.check_out_at); });
+await t('Voice: "Rahul ki fee 1200 kar do" asks Yes/No, owner only, changes only after confirm, audited',async()=>{
+  const SU=await login('super@demo.test'); const gA=(await call(SU,'GET','/admin/gyms')).j.find(g=>g.name==='Demo Gym A'); assert.equal((await call(SU,'POST',`/admin/gyms/${gA.id}/subscription`,{action:'upgrade',confirm:true,plan:'pro'})).s,200);
+  const nr=await call(A,'POST','/members',{full_name:'Rahul Verma',whatsapp_number:'+919822200001',plan_id:plan.id}); assert.equal(nr.s,200); const x={id:nr.j.id}; const first='Rahul';
+  const r=await call(A,'POST','/voice/command',{text:first+' ki fee 1234 kar do',lang:'en'});
+  assert.equal(r.s,200,JSON.stringify(r.j));
+  assert.equal(r.j.intent,'set_fee');
+  if(r.j.choices){ const r2=await call(A,'POST','/voice/command',{text:first+' ki fee 1234 kar do',lang:'en',member_id:x.id}); assert(r2.j.needs_confirmation); Object.assign(r.j,r2.j); }
+  assert(r.j.needs_confirmation&&r.j.token,JSON.stringify(r.j));
+  assert.notEqual((await call(A,'GET','/members/'+x.id)).j.member.custom_monthly_fee_paise,123400);
+  assert.equal((await call(SA,'POST','/voice/confirm',{token:r.j.token,confirm:true})).s,400);
+  const r3=await call(A,'POST','/voice/command',{text:first+' ki fee 1234 kar do',lang:'en'}); const c=await call(A,'POST','/voice/confirm',{token:r3.j.token,confirm:true}); assert.equal(c.s,200,JSON.stringify(c.j));
+  assert.equal((await call(A,'GET','/members/'+x.id)).j.member.custom_monthly_fee_paise,123400);
+  assert((await call(A,'GET','/audit')).j.some(a=>a.action==='MEMBER_FEE_CHANGED'&&JSON.stringify(a.details).includes('voice')));
+});
+await t('Attendance correction: <5 min refused, empty check-out allowed and stays open',async()=>{ const x=(await mem())[3]; await call(A,'POST','/attendance/manual',{member_id:x.id,direction:'in'}); const row=(await call(A,'GET','/attendance')).j.rows.find(r=>r.member_code===x.member_code); const i0=new Date(Date.now()-3600e3).toISOString();
+  let r=await call(A,'POST',`/attendance/${row.id}/correct`,{check_in_at:i0,check_out_at:new Date(Date.parse(i0)+120e3).toISOString(),reason:'test short'}); assert.equal(r.s,400); assert(/5 minutes/.test(r.j.error));
+  r=await call(A,'POST',`/attendance/${row.id}/correct`,{check_in_at:i0,check_out_at:null,reason:'forgot checkout'}); assert.equal(r.s,200,JSON.stringify(r.j));
+  const v=(await call(A,'GET','/attendance')).j.rows.find(q=>q.id===row.id); assert(!v.check_out_at&&v.open_status==='inside');
+  r=await call(A,'POST',`/attendance/${row.id}/correct`,{check_in_at:i0,check_out_at:new Date(Date.parse(i0)+1800e3).toISOString(),reason:'checked ok'}); assert.equal(r.s,200,JSON.stringify(r.j)); assert.equal((await call(A,'GET','/attendance')).j.rows.find(q=>q.id===row.id).open_status,'closed'); });
+if(fail) console.log(log.slice(-1500)); srv.kill(); console.log(`\n${pass} passed, ${fail} failed`); process.exit(fail?1:0);

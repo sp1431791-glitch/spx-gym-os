@@ -1,0 +1,13 @@
+import {PGlite} from '@electric-sql/pglite'; import {loadSchema} from '../db/load.js'; import assert from 'assert';
+const db=new PGlite(); await loadSchema(db);
+const g=(await db.query(`insert into gyms (name) values ('T') returning id`)).rows[0].id;
+const m=(await db.query(`insert into members (gym_id,member_code,full_name,whatsapp_number) values ($1,'SPX-0001','T','+910000000001') returning id`,[g])).rows[0].id;
+const rej=async(sql,msg)=>{ try{ await db.query(sql); }catch(e){ return; } throw new Error(msg); };
+let n=0; const ok=m=>{console.log('PASS',m);n++};
+await rej(`insert into payments (gym_id,member_id,amount_paise,method,status) values ('${g}','${m}',100,'cash','paid')`,'insert paid allowed'); ok('direct insert as paid blocked');
+const p=(await db.query(`insert into payments (gym_id,member_id,amount_paise,method,status) values ('${g}','${m}',100,'cash','pending') returning id`)).rows[0].id;
+await rej(`update payments set status='paid' where id='${p}'`,'update paid allowed'); ok('direct update to paid blocked');
+await rej(`update payments set status='refunded' where id='${p}'`,'refund allowed'); ok('refund without approval blocked');
+await db.transaction(async tx=>{ await tx.query(`select set_config('app.verified_webhook','on',true)`); await tx.query(`update payments set status='paid' where id='${p}'`); }); ok('paid allowed with verified-webhook flag');
+await rej(`update payments set status='refunded' where id='${p}'`,'refund allowed2'); ok('still no refund without approval');
+console.log(n+' passed, 0 failed');

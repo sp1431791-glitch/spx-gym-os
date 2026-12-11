@@ -1,0 +1,23 @@
+// v2 Phase 2 part 2 API tests: recurring invoices, grace period, auto-block (read-only, export still works), reactivation on payment.
+import {spawn} from 'child_process'; import assert from 'assert';
+const DIR='/tmp/spx-v2p2b-'+Date.now(), PORT=8193, BASE='http://127.0.0.1:'+PORT; const H={'x-requested-with':'spx','content-type':'application/json'};
+let log=''; const srv=spawn('node',['server.js'],{env:{...process.env,PORT,DATA_DIR:DIR,SEED_TEST:'1',BILLING_OFF:'1',INTEGRATION_KEY:'test-only-key-0123456789'},stdio:['ignore','pipe','pipe']}); srv.stdout.on('data',d=>log+=d); srv.stderr.on('data',d=>log+=d);
+for(let i=0;i<80&&!log.includes('SPX GYM OS on');i++) await new Promise(r=>setTimeout(r,500));
+const login=async e=>{ const r=await fetch(BASE+'/api/login',{method:'POST',headers:H,body:JSON.stringify({email:e,password:'demo1234'})}); return (r.headers.get('set-cookie')||'').split(';')[0]; };
+const call=async(ck,m,p,b)=>{ const r=await fetch(BASE+'/api'+p,{method:m,headers:{...H,cookie:ck},body:b&&m!=='GET'?JSON.stringify(b):undefined}); let j={}; try{j=await r.json()}catch{} return {s:r.status,j}; };
+let pass=0,fail=0; const t=async(n,f)=>{ try{ await f(); console.log('PASS',n); pass++ }catch(e){ console.log('FAIL',n,'->',e.message); fail++ } };
+const SU=await login('super@demo.test'), OW=await login('owner.a@demo.test');
+const G=(await call(SU,'GET','/admin/gyms')).j[0].id;
+const day=n=>new Date(Date.now()+5.5*3600e3+n*86400e3).toISOString().slice(0,10);
+await t('Run needs confirmation and only super admin can run',async()=>{ assert.equal((await call(SU,'POST','/admin/billing/run',{})).s,400); assert([401,403].includes((await call(OW,'POST','/admin/billing/run',{confirm:true})).s)); });
+const mk=async()=>{ const r=await call(SU,'POST','/admin/gyms/'+G+'/invoice',{}); assert.equal(r.s,200,JSON.stringify(r.j)); const list=(await call(SU,'GET','/admin/gyms/'+G+'/invoices')).j; return list.find(x=>x.status==='pending').id; };
+await t('Trial gym is not invoiced by the job',async()=>{ const r=await call(SU,'POST','/admin/billing/run',{confirm:true,today:day(40)}); assert.equal(r.s,200); assert.equal(r.j.invoiced,0); });
+await t('Paying the first invoice makes the gym active with renewal in 30 days',async()=>{ const id=await mk(); const r=await call(SU,'POST','/admin/invoices/'+id+'/mark-paid',{confirm:true}); assert.equal(r.s,200); const g=(await call(SU,'GET','/admin/gyms')).j.find(x=>x.id===G); assert.equal(g.sub_status,'active'); });
+await t('Before the renewal date nothing is invoiced',async()=>{ const r=await call(SU,'POST','/admin/billing/run',{confirm:true,today:day(10)}); assert.equal(r.j.invoiced,0); });
+await t('On the renewal date one invoice is created, running again makes no second one',async()=>{ const a=await call(SU,'POST','/admin/billing/run',{confirm:true,today:day(30)}); assert.equal(a.j.invoiced,1); const b=await call(SU,'POST','/admin/billing/run',{confirm:true,today:day(30)}); assert.equal(b.j.invoiced,0); });
+await t('Inside the 3-day grace the gym is NOT blocked and can still write',async()=>{ const r=await call(SU,'POST','/admin/billing/run',{confirm:true,today:day(33)}); assert.equal(r.j.blocked,0); assert.notEqual((await call(OW,'POST','/support',{subject:'hi',message:'grace test'})).s,402); });
+await t('After the grace the gym is blocked: writes refused (402), reading and export still work',async()=>{ const r=await call(SU,'POST','/admin/billing/run',{confirm:true,today:day(34)}); assert.equal(r.j.blocked,1); const w=await call(OW,'POST','/members',{full_name:'Blocked Test',phone:'9000000099'}); assert.equal(w.s,402); assert.equal((await call(OW,'GET','/members')).s,200); assert.equal((await call(OW,'GET','/subscription')).s,200); });
+await t('The owner got mock emails for the invoice and the block',async()=>{ const e=(await call(SU,'GET','/admin/emails')).j; assert(e.some(x=>/invoice is ready/.test(x.subject))); assert(e.some(x=>/read-only/.test(x.subject))); });
+await t('Paying the overdue invoice restores full access',async()=>{ const list=(await call(SU,'GET','/admin/gyms/'+G+'/invoices')).j; const id=list.find(x=>x.status==='pending').id; assert.equal((await call(SU,'POST','/admin/invoices/'+id+'/mark-paid',{confirm:true})).s,200); const g=(await call(SU,'GET','/admin/gyms')).j.find(x=>x.id===G); assert.equal(g.sub_status,'active'); assert.notEqual((await call(OW,'POST','/support',{subject:'back',message:'ok'})).s,402); });
+await t('A paid-up gym is not blocked by a later run',async()=>{ const r=await call(SU,'POST','/admin/billing/run',{confirm:true,today:day(20)}); assert.equal(r.j.blocked,0); });
+console.log(pass+' passed, '+fail+' failed'); srv.kill(); process.exit(fail?1:0);

@@ -1,0 +1,25 @@
+// Edge cases for money, dates and member life cycle (API level).
+import {spawn} from 'child_process'; import assert from 'assert';
+const PORT=8141,BASE='http://127.0.0.1:'+PORT,DIR='/tmp/spx-edge-'+Date.now();
+const srv=spawn('node',['server.js'],{env:{...process.env,PORT,DATA_DIR:DIR,SEED_TEST:'1',INTEGRATION_KEY:'test-only-key-0123456789'},stdio:['ignore','pipe','pipe']}); let log=''; srv.stdout.on('data',d=>log+=d);srv.stderr.on('data',d=>log+=d);
+for(let i=0;i<60&&!log.includes('SPX GYM OS on');i++) await new Promise(r=>setTimeout(r,500));
+const H={'x-requested-with':'spx','content-type':'application/json'};
+const ck=(await fetch(BASE+'/api/login',{method:'POST',headers:H,body:JSON.stringify({email:'owner.a@demo.test',password:'demo1234'})})).headers.get('set-cookie').split(';')[0];
+const c=async(m,p,b)=>{const r=await fetch(BASE+'/api'+p,{method:m,headers:{...H,cookie:ck},body:b?JSON.stringify(b):undefined}); let j; try{j=await r.json()}catch{j=null}; return {s:r.status,j}};
+let pass=0,fail=0; const t=async(n,f)=>{ try{ await f(); console.log('PASS',n); pass++ }catch(e){ console.log('FAIL',n,'->',e.message); fail++ } };
+const plans=(await c('GET','/plans')).j; const P=plans[0].id;
+const mk=async(n,extra={})=>c('POST','/members',{full_name:'Edge '+n,whatsapp_number:'98111000'+String(n).padStart(2,'0'),plan_id:P,fee_rupees:1000,payment_status:'paid',payment_method:'cash',...extra});
+let mid;
+await t('Old start date (migration of an existing member) is accepted',async()=>{ const r=await mk(1,{start_date:'2025-01-01'}); assert(r.s===200,JSON.stringify(r)); mid=r.j.id; });
+await t('Start date more than a year ahead refused; fake date (30 Feb) refused with a clear message',async()=>{ let r=await mk(2,{start_date:'2999-01-01'}); assert(r.s===400&&/year/.test(r.j.error),JSON.stringify(r)); r=await mk(3,{start_date:'2026-02-30'}); assert(r.s===400&&/real date/.test(r.j.error),JSON.stringify(r)); });
+await t('Renew with negative, huge or text fee gives 400 not 500',async()=>{ for(const f of [-1,1e12,'abc']){ const r=await c('POST','/members/'+mid+'/renew',{plan_id:P,fee_rupees:f}); assert(r.s===400,f+' -> '+r.s); } });
+await t('Renew with unknown plan gives 400',async()=>{ const r=await c('POST','/members/'+mid+'/renew',{plan_id:'00000000-0000-0000-0000-000000000000'}); assert(r.s===400); });
+await t('Renew after expiry starts today; renewing again stacks after the new end date',async()=>{ const a=(await c('POST','/members/'+mid+'/renew',{plan_id:P})).j; const b=(await c('POST','/members/'+mid+'/renew',{plan_id:P})).j; assert(new Date(b.start)>new Date(a.end)||b.start>a.end,JSON.stringify([a,b])); });
+await t('Payment amounts: 0, 0.001, negative, text, huge all refused with 400',async()=>{ for(const a of [0,0.001,-5,'abc',1e12]){ const r=await c('POST','/payments/manual',{member_id:mid,amount_rupees:a,method:'cash'}); assert(r.s===400,a+' -> '+r.s); } });
+await t('Payment of 250.50 is stored as exactly 25050 paise',async()=>{ const r=await c('POST','/payments/manual',{member_id:mid,amount_rupees:250.5,method:'upi_manual'}); assert(r.s===200,JSON.stringify(r)); const l=(await c('GET','/payments')).j; const rows=Array.isArray(l)?l:(l.rows||l.payments||[]); assert(JSON.stringify(rows).includes('25050'),'25050 not found'); });
+await t('Pause, cancel and delete all demand confirmation',async()=>{ for(const [p,m] of [['pause','POST'],['cancel','POST']]){ const r=await c(m,'/members/'+mid+'/'+p,{}); assert(r.s===400&&/confirm/i.test(r.j.error),p+' '+JSON.stringify(r)); } const d=await c('DELETE','/members/'+mid); assert(d.s===400&&/confirm/i.test(d.j.error)); });
+await t('Resume on a member who is not paused gives 409',async()=>{ const r=await c('POST','/members/'+mid+'/resume',{}); assert(r.s===409); });
+await t('Date filters: reversed range, junk, impossible date, range over a year',async()=>{ const x=await Promise.all([c('GET','/dashboard?range=custom&from=2026-12-10&to=2026-12-01'),c('GET','/dashboard?range=custom&from=abc&to=def'),c('GET','/attendance?date=2026-13-45'),c('GET','/reports/revenue?period=custom&from=2020-01-01&to=2030-01-01')]); for(const r of x) assert(r.s===400,JSON.stringify(r)); });
+await t('Duplicate WhatsApp number refused, also with +91 and spaces written differently',async()=>{ const r=await mk(77,{whatsapp_number:'+91 98111 00001'}); assert(r.s===409,JSON.stringify(r)); });
+await t('Dashboard cache never shows stale numbers: a new member shows up at once',async()=>{ const a=(await c('GET','/dashboard?range=month')).j; const b=(await c('GET','/dashboard?range=month')).j; assert(JSON.stringify(a)===JSON.stringify(b)); const r=await mk(88); assert(r.s===200); const d=(await c('GET','/dashboard?range=month')).j; assert(JSON.stringify(d)!==JSON.stringify(a),'dashboard did not change after a write'); });
+console.log(`\n${pass} passed, ${fail} failed`); if(fail) console.log(log.slice(-500)); srv.kill(); process.exit(fail?1:0);

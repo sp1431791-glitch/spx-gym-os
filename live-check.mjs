@@ -1,0 +1,34 @@
+import puppeteer from 'puppeteer-core';
+const BASE='https://6562bfa6d9855a.app.lhr.life';
+const br=await puppeteer.launch({executablePath:'/usr/bin/google-chrome-stable',args:['--no-sandbox','--disable-dev-shm-usage'],headless:'new'});
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const p=await br.newPage(); await p.setViewport({width:412,height:915,deviceScaleFactor:2});
+const out=[]; const say=m=>{out.push(m);console.log(m)};
+try{
+  const h=await p.goto(BASE+'/api/health',{waitUntil:'domcontentloaded',timeout:25000}); say('health '+h.status()+' '+(await p.evaluate(()=>document.body.innerText)));
+  await p.goto(BASE+'/owner/',{waitUntil:'domcontentloaded',timeout:25000});
+  await p.waitForSelector('#e',{timeout:15000});
+  await p.type('#e','owner.a@demo.test'); await p.type('#p','demo1234'); await p.click('#go');
+  await sleep(3000);
+  const home=await p.evaluate(()=>document.querySelector('#v')?.innerText.replace(/\n+/g,' | ').slice(0,300)||'EMPTY');
+  say('owner home: '+home);
+  await p.screenshot({path:'/tmp/audit/live-dash.png'});
+  await p.evaluate(()=>{location.hash='#/fees'}); await sleep(1800);
+  say('fees: '+(await p.evaluate(()=>document.querySelector('#v')?.innerText.replace(/\n+/g,' | ').slice(0,400)||'EMPTY')));
+  await p.screenshot({path:'/tmp/audit/live-fees.png'});
+  await p.evaluate(()=>{location.hash='#/messages'}); await sleep(1600);
+  await p.screenshot({path:'/tmp/audit/live-messages.png'});
+  await p.evaluate(()=>fetch('/api/logout',{method:'POST',headers:{'content-type':'application/json','x-requested-with':'spx'},body:'{}'}));
+  await p.goto(BASE+'/member/',{waitUntil:'domcontentloaded',timeout:25000});
+  await p.waitForSelector('#e',{timeout:15000});
+  await p.type('#e','member.a@demo.test'); await p.type('#p','demo1234'); await p.click('#go');
+  await sleep(3000);
+  say('member home: '+(await p.evaluate(()=>document.querySelector('#v')?.innerText.replace(/\n+/g,' | ').slice(0,300)||'EMPTY')));
+  await p.screenshot({path:'/tmp/audit/live-member.png'});
+  await p.evaluate(()=>{location.hash='#/receipts'}); await sleep(1500);
+  say('receipts: '+(await p.evaluate(()=>document.querySelector('#v')?.innerText.replace(/\n+/g,' | ').slice(0,200)||'EMPTY')));
+  await p.evaluate(()=>{location.hash='#/messages'}); await sleep(1500);
+  await p.screenshot({path:'/tmp/audit/live-member-messages.png'});
+  say('DONE');
+}catch(e){ say('ERR '+e.message) }
+await br.close();

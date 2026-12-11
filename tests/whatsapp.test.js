@@ -1,0 +1,10 @@
+import {classifyReply as c} from '../whatsapp.js'; import assert from 'assert';
+let n=0; const ok=(a,b,m)=>{ assert.equal(a,b,m); n++; };
+ok(c('आज शाम को आऊंगा').attendance,'coming_later'); ok(c('आज छुट्टी है').attendance,'leave');
+ok(c('मैं आज आया था').attendance,'present'); ok(c('आज नहीं आ पाऊंगा').attendance,'absent');
+ok(c('aaj nahi aa paunga').attendance,'absent'); ok(c("Can't come today, busy").reason,'busy'); ok(c('aaj chutti hai').attendance,'leave');
+ok(c('I will come in the evening').attendance,'coming_later'); ok(c('aaj bimar hu, nahi aunga').reason,'health');
+ok(c('मैं बाहर हूँ, नहीं आऊंगा').reason,'travelling'); ok(c('asdf qwer').needs_review,true); ok(c('').needs_review,true);
+ok(c('मुझे जिम cancel करना है').reason,'cancel'); ok(c('मुझे जिम cancel करना है').needs_review,true,'cancel always reviewed');
+ok(c('आज नहीं आ पाऊंगा').needs_review,false); ok(c('paise nahi hai').reason,'financial'); ok(c('paise nahi hai').needs_review,true);
+console.log(n+' passed, 0 failed');
