@@ -17,7 +17,7 @@ import {parse as parseVoice,skeleton} from './voice.js';
 import {register as registerSaas,gate,memberLimitError,hasFeature,planOf} from './saas.js';
 import {register as registerReports,toCsv,toPdf} from './reports.js';
 import {register as registerFees,feeSummary} from './fees.js';
-import {classify,buildVisits,qrToken,verifyQr} from './attendance.js';
+import {classify,buildVisits,qrToken,qrStaticToken,verifyQr} from './attendance.js';
 const __dir = path.dirname(new URL(import.meta.url).pathname);
 const PORT = +process.env.PORT || 8080;
 const DATA_DIR = process.env.DATA_DIR || path.join(__dir,'data');
@@ -450,6 +450,9 @@ async function recordVisit(g,m,source,whenIso,kind,evid){
     const r=await tx.query(`insert into attendance (gym_id,member_id,visit_date,check_in_at,source) values ($1,$2,$3,$4,$5) returning id`,[g,m,day,whenIso,source]); return {checked:'in',id:r.rows[0].id};
   });
 }
+// Permanent QR for the gym door: same signature scheme, no time step, so it can be printed once.
+R('GET','/api/attendance/qr-static',{roles:['owner','staff']},async({u})=>{ const tok=qrStaticToken(qrSecret(u.gym_id),u.gym_id);
+  return {data:{token:tok,svg:await QRCode.toString(tok,{type:'svg',margin:2,color:{dark:'#000',light:'#fff'}})}}; });
 R('GET','/api/attendance/qr',{roles:['owner','staff']},async({u})=>{ const tok=qrToken(qrSecret(u.gym_id),u.gym_id); return {data:{token:tok,svg:await QRCode.toString(tok,{type:'svg',margin:1,color:{dark:'#000',light:'#fff'}}),valid_seconds:120,refresh_seconds:50}}; });
 R('POST','/api/members/:id/login',{roles:['owner']},async({u,params,b})=>{
   need(/^\S+@\S+\.\S+$/.test(b.email||''),'Enter a valid email'); need((b.password||'').length>=8,'Password must be at least 8 characters');
