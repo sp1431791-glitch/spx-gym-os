@@ -54,12 +54,44 @@ async function route(){
   try{ if(!ME){const r=await api('GET','/me');ME=r.user;ME.gym=r.gym;ME.test_db=r.test_db; if(ME.role!=='super_admin') applyBrand()}}catch(e){ME=null}
   if(my!==RS) return;
   $('#banner').innerHTML=ME&&ME.test_db?'<div class="banner">DEMO - sample data for testing, not a real gym</div>':'';
-  if(!ME) return page==='signup'?signupView():loginView();
+  if(!ME) return page==='setup'?setupView(arg):page==='signup'?signupView():loginView();
   if(window.SPX_APP&&!({member:['member'],owner:['owner','staff'],admin:['super_admin']}[window.SPX_APP]).includes(ME.role)) return wrongApp();
   if(ME.role==='member'&&!['home','more','visits','receipts','messages',''].includes(page)){ location.hash='#/home'; return; }
   if(ME.role==='super_admin') return adminView();
   if(ME.role==='owner'&&!ME.gym.address&&!ME.gym.lat&&page!=='onboarding'&&!sessionStorage.skipOb) return location.hash='#/onboarding',null;
   ({home:dash,members:memberList,add:memberForm,member:()=>memberView(arg),plans:plansView,alerts:alertsView,more:moreView,onboarding:onboarding,attendance:attView,payments:payView,agent:agentView,edit:()=>memberForm(arg),reports:reportsView,fees:feesView,visits:memberVisits,receipts:memberReceipts,messages:()=>ME.role==='member'?memberMessages():gymMessages()}[page]||dash)();
+}
+
+// Super admin first-time setup: one link, one use, expires in 24 hours. No password ever travels in a message.
+async function setupView(tok){
+  app.innerHTML=`<div class="top"><div class="brand">SPX <b>GYM OS</b> · Admin</div></div><div class="card" id="sc"><div class="skel"></div></div>`;
+  try{
+    const r=await api('GET','/admin/setup?token='+encodeURIComponent(tok||''));
+    if(!r.valid){
+      const msg=r.reason==='used'?L('This link has already been used. Ask for a new one.','Ye link pehle use ho chuka hai. Naya link mangwayein.')
+        :r.reason==='expired'?L('This link has expired. Ask for a new one.','Ye link ki samay seemit khatam ho gayi. Naya link mangwayein.')
+        :L('This link is not valid.','Ye link sahi nahi hai.');
+      $('#sc').innerHTML=`<h1>${L('Setup link','Setup link')}</h1><p class="mut">${esc(msg)}</p>`;
+      return;
+    }
+    const till=r.expires_at?new Date(r.expires_at).toLocaleString('en-IN',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',timeZone:'Asia/Kolkata'}):'';
+    $('#sc').innerHTML=`<h1>${L('Set your password','Apna password banayein')}</h1><p class="mut">${esc(r.email||'')}</p><p class="mut">${L('This link works once. After you save a password it stops working.','Ye link ek hi baar chalega. Password save karte hi band ho jayega.')}${till?' '+L('It also expires at','Iska samay bhi khatam:')+' '+esc(till)+' IST.':''}</p>
+      <label>${L('New password','Naya password')}</label><input id="pw" type="password" autocomplete="new-password">
+      <div class="mut" id="st" style="margin-top:6px">${L('At least 12 characters.','Kam se kam 12 akshar.')}</div>
+      <div style="height:6px;border-radius:99px;background:var(--bd);margin-top:6px;overflow:hidden"><div id="bar" style="height:100%;width:0%;background:var(--ok);transition:width .15s"></div></div>
+      <label>${L('Type it again','Dobara likhein')}</label><input id="pw2" type="password" autocomplete="new-password">
+      <div class="err" id="er"></div><button id="go" style="width:100%;margin-top:10px">${L('Save password','Password save karein')}</button>`;
+    const score=p=>{ let s=0; if(p.length>=12) s++; if(p.length>=16) s++; if(/[A-Z]/.test(p)&&/[a-z]/.test(p)) s++; if(/\d/.test(p)) s++; if(/[^A-Za-z0-9]/.test(p)) s++; return Math.min(s,5); };
+    const label=s=>s<=1?L('Too short','Bahut chhota'):s===2?L('Weak','Kamzor'):s===3?L('Fair','Theek'):s===4?L('Good','Achha'):L('Strong','Mazboot');
+    const paint=()=>{ const p=$('#pw').value, s=score(p); $('#bar').style.width=(s*20)+'%'; $('#bar').style.background=s<=2?'var(--bad)':s===3?'var(--warn)':'var(--ok)'; $('#st').textContent=p.length?label(s)+' · '+p.length+' '+L('characters','akshar'):L('At least 12 characters.','Kam se kam 12 akshar.'); };
+    $('#pw').oninput=paint;
+    $('#go').onclick=async()=>{ const b=$('#go'); const p=$('#pw').value, p2=$('#pw2').value; $('#er').textContent='';
+      if(p.length<12){ $('#er').textContent=L('Use at least 12 characters.','Kam se kam 12 akshar use karein.'); return }
+      if(p!==p2){ $('#er').textContent=L('The two passwords are not the same.','Dono password ek jaise nahi hain.'); return }
+      b.disabled=true;
+      try{ await api('POST','/admin/setup',{token:tok,password:p}); toast(L('Password saved. You can log in now.','Password save ho gaya. Ab login karein.')); location.hash='#/login'; route(); }
+      catch(e){ $('#er').textContent=e.message; b.disabled=false } };
+  }catch(e){ $('#sc').innerHTML=errBox(e,'setupView()') }
 }
 function loginView(){if($('#go')&&$('#e'))return;app.innerHTML=`<div class="splash"><div><div class="logo">SPX <b>GYM</b> OS</div><p class="mut">Gym management for Indian gyms</p></div></div>`;setTimeout(()=>{if($('#go')||ME||/^#\/?(signup|home|members|add|plans|alerts|more|onboarding)/.test(location.hash))return;app.innerHTML=`<div class="top"><div class="brand">SPX <b>GYM OS</b></div><button class="sec sm" id="lg">${t('lang')}</button></div><div class="card"><h1>${t('login')}</h1>${APPLABEL?`<div class="mut" id="applabel">${APPLABEL}</div>`:''}<label>${window.SPX_APP==='member'?L('Mobile number or email','Mobile number ya email'):t('email')}</label><input id="e" type="text" autocomplete="username" inputmode="${window.SPX_APP==='member'?'tel':'email'}">${window.SPX_APP==='member'?`<div class="mut" style="margin-top:6px">${L('Members: log in with your WhatsApp number and the password your gym gave you.','Member: apna WhatsApp number aur gym ka diya password daalein.')}</div>`:''}<label>${t('password')}</label><input id="p" type="password" autocomplete="current-password"><div id="cw" style="display:none"><label>Authenticator code</label><input id="oc" inputmode="numeric" maxlength="6" autocomplete="one-time-code"></div><div class="err" id="er"></div><button id="go" style="width:100%;margin-top:10px">${t('login')}</button>${window.SPX_APP==='member'?`<p class="mut" style="text-align:center;margin-top:8px">${L('Forgot your password? Ask your gym owner to set a new one.','Password bhool gaye? Gym owner se naya banwaein.')}</p>`:''}${window.SPX_APP&&window.SPX_APP!=='owner'?'':`<p class="mut" style="text-align:center"><a href="#/signup" style="color:var(--ac)">${t('signup')}</a> · <a href="#" id="fp" style="color:var(--ac)">Forgot password?</a></p>`}</div>`;$('#lg').onclick=()=>{lang=lang==='en'?'hi':'en';localStorage.setItem('lang',lang);loginView()};if($('#fp'))$('#fp').onclick=(ev)=>{ev.preventDefault();forgotSheet()};$('#go').onclick=async()=>{$('#go').disabled=true;try{await api('POST','/login',{email:$('#e').value,password:$('#p').value,app:window.SPX_APP||undefined,code:$('#oc')?$('#oc').value:undefined});ME=null;location.hash='#/home';route()}catch(e){$('#er').textContent=e.message;if(/authenticator/i.test(e.message)&&$('#cw'))$('#cw').style.display='block';$('#go').disabled=false}}},ME===null&&!window.__seen?700:0);window.__seen=1}
 function signupView(){app.innerHTML=`<div class="top"><div class="brand">SPX <b>GYM OS</b></div></div><div class="card"><h1>${t('signup')}</h1><label>${t('name')}</label><input id="n"><label>${t('gym')}</label><input id="g"><label>${t('email')}</label><input id="e" type="email" inputmode="email"><label>${t('password')} (8+)</label><input id="p" type="password" autocomplete="new-password"><div class="err" id="er"></div><button id="go" style="width:100%;margin-top:10px">${t('signup')}</button><p class="mut" style="text-align:center"><a href="#/login" style="color:var(--ac)">${t('login')}</a></p></div>`;
