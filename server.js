@@ -100,15 +100,15 @@ R('POST','/api/signup',{public:true},async({b,ip,res})=>{
   need((b.full_name||'').trim(),'Enter your name'); need((b.gym_name||'').trim(),'Enter the gym name');
   const email=b.email.trim().toLowerCase();
   if((await db.query(`select 1 from auth.users where email=$1`,[email])).rows.length) throw new HttpErr(409,'This email is already registered');
-  const uid=crypto.randomUUID(), gid=crypto.randomUUID(); const trialDays=String((await db.query(`select value from platform_settings where key='trial_days'`)).rows[0]?.value||14);
+  const uid=crypto.randomUUID(), gid=crypto.randomUUID(); const recovery=recoveryCode(); const trialDays=String((await db.query(`select value from platform_settings where key='trial_days'`)).rows[0]?.value||14);
   await db.transaction(async tx=>{
     await tx.query(`insert into gyms (id,name) values ($1,$2)`,[gid,b.gym_name.trim()]);
     await tx.query(`insert into auth.users (id,email,password_hash) values ($1,$2,$3)`,[uid,email,hashPw(b.password)]);
-    await tx.query(`insert into users (id,gym_id,role,full_name,email) values ($1,$2,'owner',$3,$4)`,[uid,gid,b.full_name.trim(),email]);
+    await tx.query(`insert into users (id,gym_id,role,full_name,email,recovery_hash) values ($1,$2,'owner',$3,$4,$5)`,[uid,gid,b.full_name.trim(),email,hashPw(recovery)]);
     await tx.query(`insert into subscriptions (gym_id,plan,price_paise,status,trial_ends_at) values ($1,'starter',(select price_paise from platform_plans where code='starter'),'trial',now()+($2||' days')::interval)`,[gid,trialDays]);
   });
   await audit(gid,uid,'owner','SIGNUP','gyms',gid);
-  return {setCookie:uid,data:{ok:true}};
+  return {setCookie:uid,data:{ok:true,recovery_code:recovery}};
 });
 R('POST','/api/login',{public:true},async({b,ip})=>{
   rateLimit('login:'+ip,20,600e3);
@@ -120,6 +120,18 @@ R('POST','/api/login',{public:true},async({b,ip})=>{
   return {setCookie:a.id,data:{ok:true}};
 });
 R('POST','/api/logout',{public:true},async()=>({clearCookie:true,data:{ok:true}}));
+// Password recovery with no email provider: the recovery code shown once at signup. Rotates on use.
+R('POST','/api/password/recover',{public:true},async({b,ip})=>{
+  rateLimit('recover:'+ip,10,600e3);
+  const email=String(b.email||'').trim().toLowerCase(), code=String(b.code||'').trim().toUpperCase(), pw=String(b.password||'');
+  need(/^\S+@\S+\.\S+$/.test(email),'Enter the email you signed up with'); need(code.length>=6,'Enter your recovery code'); need(pw.length>=8,'New password must be at least 8 characters');
+  const {rows:[u]}=await db.query(`select id,gym_id,recovery_hash from users where email=$1 and deleted_at is null`,[email]);
+  if(!u||!u.recovery_hash||!checkPw(code,u.recovery_hash)) throw new HttpErr(401,'That email and recovery code do not match');
+  const fresh=recoveryCode();
+  await db.transaction(async tx=>{ await tx.query(`update auth.users set password_hash=$2 where id=$1`,[u.id,hashPw(pw)]); await tx.query(`update users set recovery_hash=$2 where id=$1`,[u.id,hashPw(fresh)]); });
+  await audit(u.gym_id,u.id,'owner','PASSWORD_RECOVERED','users',u.id);
+  return {data:{ok:true,recovery_code:fresh}};
+});
 R('GET','/api/me',{noAppGate:true},async({u})=>{
   const gym=u.gym_id?(await db.query(`select id,name,city,address,lat,lng,geofence_radius_m,working_hours,gstin,status from gyms where id=$1`,[u.gym_id])).rows[0]:null;
   return {data:{user:u,gym,test_db:TEST_BANNER}};
@@ -168,6 +180,7 @@ const P1={R,db,HttpErr,need,audit,rateLimit,KEY:SECRET}; registerPhase1(P1); reg
 registerAutomation({R,db,HttpErr,need,audit,todayIST,addDays,D,rateLimit,verifySig:verifyWebhook});
 // ---------- Phase 3: payments ----------
 const WEBHOOK_SECRET = () => process.env.RAZORPAY_WEBHOOK_SECRET || '';
+const recoveryCode=()=>{ const A='ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; return Array.from(crypto.randomBytes(8)).map(x=>A[x%32]).join(''); };
 const nextReceipt = async (tx,gym)=>{ const c=(await tx.query(`select count(receipt_no)::int c from payments where gym_id=$1`,[gym])).rows[0].c; return 'RC-'+new Date().getUTCFullYear()+'-'+String(c+1).padStart(5,'0'); };
 R('GET','/api/payments',{roles:['owner','staff']},async({q})=>({tx:async tx=>{
   const st=['pending','paid','failed','refund_requested','refunded','cancelled'].includes(q.status)?q.status:null;
@@ -445,6 +458,14 @@ R('POST','/api/members/:id/login',{roles:['owner']},async({u,params,b})=>{
   const uid=crypto.randomUUID();
   await db.transaction(async tx=>{ await tx.query(`insert into auth.users (id,email,password_hash) values ($1,$2,$3)`,[uid,email,hashPw(b.password)]); await tx.query(`insert into users (id,gym_id,role,full_name,email) values ($1,$2,'member',$3,$4)`,[uid,u.gym_id,m.full_name,email]); await tx.query(`update members set user_id=$1 where id=$2`,[uid,m.id]); });
   await audit(u.gym_id,u.id,u.role,'MEMBER_LOGIN_CREATED','members',m.id); return {data:{ok:true}};
+});
+R('POST','/api/members/:id/password',{roles:['owner']},async({u,params,b})=>{
+  need(b.confirm===true,'Confirm the password change'); need(String(b.password||'').length>=8,'Password must be at least 8 characters');
+  const {rows:[m]}=await db.query(`select id,user_id from members where id=$1 and gym_id=$2 and deleted_at is null`,[params.id,u.gym_id]);
+  if(!m) throw new HttpErr(404,'Member not found'); need(m.user_id,'This member has no app login yet');
+  await db.query(`update auth.users set password_hash=$2 where id=$1`,[m.user_id,hashPw(String(b.password))]);
+  await audit(u.gym_id,u.id,u.role,'MEMBER_PASSWORD_RESET','members',m.id);
+  return {data:{ok:true}};
 });
 R('GET','/api/member/home',{roles:['member']},async({u})=>{ const m=await asMember(u);
   const ms=(await db.query(`select x.end_date,x.status,p.name plan_name from memberships x join membership_plans p on p.id=x.plan_id where x.member_id=$1 order by x.end_date desc limit 1`,[m.id])).rows[0]||null;
