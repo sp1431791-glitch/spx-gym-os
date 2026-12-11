@@ -3,7 +3,8 @@
 -- highest code already in that gym, never from a counter that can drift.
 alter table gyms add column if not exists member_prefix text not null default 'SPX';
 
-create or replace function next_member_code(p_gym uuid) returns text language plpgsql as $$
+create or replace function next_member_code(p_gym uuid) returns text
+language plpgsql security definer set search_path = public as $$
 declare v int; pre text;
 begin
   if auth.uid() is not null and p_gym is distinct from (select gym_id from users where id = auth.uid()) then raise exception 'wrong gym'; end if;
