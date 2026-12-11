@@ -153,7 +153,7 @@ R('POST','/api/password/recover',{public:true},async({b,ip})=>{
   return {data:{ok:true,recovery_code:fresh}};
 });
 R('GET','/api/me',{noAppGate:true},async({u})=>{
-  const gym=u.gym_id?(await db.query(`select id,name,city,address,lat,lng,geofence_radius_m,working_hours,gstin,status,upi_id from gyms where id=$1`,[u.gym_id])).rows[0]:null;
+  const gym=u.gym_id?(await db.query(`select id,name,city,address,lat,lng,geofence_radius_m,working_hours,gstin,status,upi_id,absent_days from gyms where id=$1`,[u.gym_id])).rows[0]:null;
   return {data:{user:u,gym,test_db:TEST_BANNER}};
 });
 R('PUT','/api/gym',{roles:['owner']},async({u,b})=>{
@@ -345,6 +345,33 @@ R('POST','/api/payments/:id/reject',{roles:['owner','staff']},async({u,params})=
   await tx.query(`select set_config('app.manual_entry','on',true)`);
   await tx.query(`update payments set status='cancelled' where id=$1`,[p.id]); return {ok:true}; },
   after:()=>audit(u.gym_id,u.id,u.role,'PAYMENT_UPI_REJECTED','payments',params.id)};
+});
+// ---------- Who stopped coming: members with no visit for N days ----------
+R('GET','/api/absentees',{roles:['owner','staff']},async({u,q})=>{ return {tx:async tx=>{
+  const {rows:[g]}=await tx.query(`select coalesce(absent_days,7) d from gyms where id=$1`,[u.gym_id]);
+  const days=Math.min(Math.max(parseInt(q.days,10)||g.d,1),365);
+  const {rows}=await tx.query(`select m.id member_id,m.full_name,m.member_code,m.whatsapp_number,m.status member_status,
+      (select max(a.visit_date) from attendance a where a.member_id=m.id) last_visit,
+      ms.end_date, ms.status ms_status, pl.name plan_name
+    from members m
+    left join lateral (select * from memberships x where x.member_id=m.id order by x.end_date desc,x.created_at desc limit 1) ms on true
+    left join membership_plans pl on pl.id=ms.plan_id
+    where m.deleted_at is null and m.status='active'
+    order by m.full_name`);
+  const today=todayIST();
+  const out=rows.map(r=>{
+    const lv=d10x(r.last_visit);
+    const since=lv?Math.max(0,Math.round((Date.parse(today)-Date.parse(lv))/86400000)):null;
+    const plan=!r.plan_name?'no_plan':(r.end_date&&d10x(r.end_date)<today?'expired':'active');
+    return {member_id:r.member_id,full_name:r.full_name,member_code:r.member_code,whatsapp_number:r.whatsapp_number,
+      last_visit:lv,days_since:since,plan_name:r.plan_name||null,plan_status:plan,end_date:d10x(r.end_date)};
+  }).filter(r=>r.days_since==null||r.days_since>=days);
+  out.sort((a,b)=>((b.days_since==null?1e9:b.days_since)-(a.days_since==null?1e9:a.days_since)));
+  return {days,count:out.length,rows:out}; }}; });
+R('POST','/api/absent-days',{roles:['owner']},async({u,b})=>{
+  const d=parseInt(b.days,10); need(d>=1&&d<=365,'Set a number of days between 1 and 365');
+  return {tx:async tx=>{ await tx.query(`update gyms set absent_days=$2 where id=$1`,[u.gym_id,d]); return {ok:true,days:d}; },
+    after:()=>audit(u.gym_id,u.id,u.role,'ABSENT_DAYS_SET','gyms',u.gym_id,{days:d})};
 });
 R('GET','/api/member/payments',{roles:['member']},async()=>({tx:async tx=>(await tx.query(`select id,amount_paise,method,status,receipt_no,paid_at,created_at from payments order by created_at desc limit 50`)).rows}));
 
