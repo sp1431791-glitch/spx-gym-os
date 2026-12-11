@@ -39,5 +39,9 @@ export function verifyQr(secret,token,now=Date.now()){
   const [g,s,sig]=String(token||'').split('.'); if(!g||!s||!sig) return null; const cur=Math.floor(now/1000/STEP);
   for(const k of [cur,cur-1]){ if(+s!==k) continue; const want=crypto.createHmac('sha256',secret).update(`${g}:${k}`).digest('hex').slice(0,24);
     if(sig.length===want.length&&crypto.timingSafeEqual(Buffer.from(sig),Buffer.from(want))) return g; }
+  // Permanent (printable) token: same HMAC, step replaced by the word "static". Never expires.
+  if(String(s)==='static'){ const want=crypto.createHmac('sha256',secret).update(`${g}:static`).digest('hex').slice(0,24);
+    if(sig.length===want.length&&crypto.timingSafeEqual(Buffer.from(sig),Buffer.from(want))) return g; }
   return null;
 }
+export const qrStaticToken=(secret,gymId)=>`${gymId}.static.`+crypto.createHmac('sha256',secret).update(`${gymId}:static`).digest('hex').slice(0,24);
