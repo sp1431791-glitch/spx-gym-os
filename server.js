@@ -691,6 +691,16 @@ async function recordVisit(g,m,source,whenIso,kind,evid){
 R('GET','/api/attendance/qr-static',{roles:['owner','staff']},async({u})=>{ const tok=qrStaticToken(qrSecret(u.gym_id),u.gym_id);
   return {data:{token:tok,svg:await QRCode.toString(tok,{type:'svg',margin:2,color:{dark:'#000',light:'#fff'}})}}; });
 R('GET','/api/attendance/qr',{roles:['owner','staff']},async({u})=>{ const tok=qrToken(qrSecret(u.gym_id),u.gym_id); return {data:{token:tok,svg:await QRCode.toString(tok,{type:'svg',margin:1,color:{dark:'#000',light:'#fff'}}),valid_seconds:120,refresh_seconds:50}}; });
+// Owner wants to see the member app on his own phone. This mints a short-lived demo link for one
+// member of his own gym, so the member app opens signed in in a tab of the same browser.
+R('POST','/api/members/:id/demo-link',{roles:['owner']},async({u,params})=>{
+  const {rows:[m]}=await db.query(`select id,user_id,full_name from members where id=$1 and gym_id=$2 and deleted_at is null`,[params.id,u.gym_id]);
+  if(!m) throw new HttpErr(404,'Member not found');
+  need(m.user_id,'Is member ka app login abhi nahi bana. Pehle "Member app login banayein" dabayein.');
+  const token=crypto.randomBytes(32).toString('base64').replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+  await db.query(`insert into demo_links(token,gym_id,user_id,role,label,expires_at) values($1,$2,$3,'member','owner preview', now() + interval '7 days')`,[token,u.gym_id,m.user_id]);
+  return {data:{url:'/demo/'+token,expires_in_days:7,member:m.full_name}};
+});
 R('POST','/api/members/:id/login',{roles:['owner']},async({u,params,b})=>{
   need((b.password||'').length>=8,'Password must be at least 8 characters');
   const email=String(b.email||'').trim().toLowerCase(); need(!email||/^\S+@\S+\.\S+$/.test(email),'Enter a valid email, or leave it empty');
