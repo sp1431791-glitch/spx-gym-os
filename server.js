@@ -116,7 +116,7 @@ R('POST','/api/signup',{public:true},async({b,ip,res})=>{
 });
 R('POST','/api/login',{public:true},async({b,ip})=>{
   rateLimit('login:'+ip,20,600e3);
-  const who=String(b.email||'').trim();
+  const who=String(b.email||'').trim(); const usedNumber=!/^\S+@\S+\.\S+$/.test(who);
   let a=null;
   if(/^\S+@\S+\.\S+$/.test(who)){
     const {rows:[r]}=await db.query(`select a.id,a.password_hash from auth.users a join users u on u.id=a.id where a.email=$1 and u.deleted_at is null`,[who.toLowerCase()]); a=r||null;
@@ -127,7 +127,7 @@ R('POST','/api/login',{public:true},async({b,ip})=>{
       if(rows.length>1) throw new HttpErr(409,'This number is in more than one gym. Log in with your email instead.');
       a=rows[0]||null; }
   }
-  if(!a||!a.password_hash||!checkPw(String(b.password||''),a.password_hash)) throw new HttpErr(401,'Wrong email or password');
+  if(!a||!a.password_hash||!checkPw(String(b.password||''),a.password_hash)) throw new HttpErr(401,usedNumber?'Wrong mobile number or password':'Wrong email or password');
   { const {rows:[r0]}=await db.query(`select role from users where id=$1`,[a.id]); if(r0.role==='super_admin'){ const t=await P1.checkLoginCode(a.id,b.code); if(t.needed&&!t.ok) throw new HttpErr(401,t.bad?'Wrong or already used authenticator code':'Enter the 6-digit code from your authenticator app'); } }
   if(b.app){ const {rows:[ur]}=await db.query(`select role from users where id=$1`,[a.id]); if(!APP_ROLES[b.app]||!APP_ROLES[b.app].includes(ur.role)) throw new HttpErr(403,WRONG_APP[ur.role]||'This login does not belong in this app'); }
   return {setCookie:a.id,data:{ok:true}};
@@ -363,10 +363,13 @@ R('GET','/api/members',{roles:['owner','staff']},async({q})=>({tx:async tx=>{
 }}));
 // Paste-import: preview first, nothing is written until the owner confirms.
 const importPlans=async()=>(await db.query(`select id,name,price_paise,duration_days from membership_plans where active order by price_paise`)).rows;
-R('POST','/api/members/import/preview',{roles:['owner']},async({b})=>{
+R('POST','/api/members/import/preview',{roles:['owner']},async({u,b})=>{
   need(typeof b.text==='string'&&b.text.trim(),'Paste at least one line'); need(b.text.length<=60000,'That list is too long. Paste up to 500 lines at a time.');
   const plans=await importPlans(); const rows=parseImport(b.text,plans);
   need(rows.length<=500,'That is more than 500 members in one go. Split the list.');
+  // Numbers already in this gym are flagged in the preview, so the count the owner sees is the count that lands.
+  const existing=new Set((await db.query(`select whatsapp_number from members where gym_id=$1 and deleted_at is null`,[u.gym_id])).rows.map(r=>r.whatsapp_number));
+  rows.forEach(r=>{ if(!r.error&&r.phone&&existing.has(r.phone)){ r.duplicate=true; r.error='This number is already in your gym, so this line will be skipped'; } });
   return {data:{rows,plans}};
 });
 R('POST','/api/members/import',{roles:['owner']},async({u,b})=>{
