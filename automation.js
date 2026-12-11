@@ -2,16 +2,18 @@
 // Everything here is MOCK delivery: messages go to the outbox table, none are sent anywhere.
 import crypto from 'crypto';
 import {classifyReply} from './whatsapp.js';
+// Member-facing messages are Hinglish (Roman script, no Devanagari): most members in this market
+// read Hinglish, not English. The two owner-facing ones stay in English, the owner's language.
 export const WORKFLOWS=[
- ['wf01','Member registration welcome','Namaste {name}! Welcome to {gym}. Your member ID is {code}.'],
- ['wf02','Location attendance noted','{name}, your visit today is noted. Thank you!'],
- ['wf03','WhatsApp confirmation','{name}, we noted your reply: {status}. If this is wrong, tell us.'],
- ['wf04','Absence follow-up','Hi {name}, we missed you at {gym}. Everything okay? Reply and we will help.'],
- ['wf05','Payment reminder + link','Hi {name}, your payment of Rs {amount} is pending. Pay here: {link}'],
- ['wf06','Membership expiry','Hi {name}, your membership ends on {date}. Renewal fee: Rs {fee}. Reply to renew.'],
- ['wf07','Retention','Hi {name}, we have not seen you for a while. A trainer can call you if you like.'],
+ ['wf01','Member registration welcome','Namaste {name}! {gym} me aapka swagat hai. Aapka member ID {code} hai.'],
+ ['wf02','Location attendance noted','{name}, aaj ki visit note ho gayi. Dhanyavaad!'],
+ ['wf03','WhatsApp confirmation','{name}, aapka jawab note kiya: {status}. Galat ho to bata dein.'],
+ ['wf04','Absence follow-up','Hi {name}, {gym} par aap kuch din se nahi aaye. Sab theek hai? Reply karein, hum madad karenge.'],
+ ['wf05','Payment reminder + link','Hi {name}, aapka Rs {amount} payment baaki hai. Yahan pay karein: {link}'],
+ ['wf06','Membership expiry','Hi {name}, aapka membership {date} ko khatam ho raha hai. Renewal fee: Rs {fee}. Renew karne ke liye reply karein.'],
+ ['wf07','Retention','Hi {name}, aap kaafi din se nahi dikhe. Chahein to trainer aapko call kar sakta hai.'],
  ['wf08','Daily gym report','Today: {visits} visits, Rs {collected} collected, {pending} pending payments.'],
- ['wf09','Birthday','Happy birthday {name}! Have a great workout today.'],
+ ['wf09','Birthday','Janamdin mubarak {name}! Aaj acchi workout karein.'],
  ['wf10','Failure recovery','Workflow {wf} failed after retries for {name}. Please check.']];
 const fill=(t,o)=>String(t).replace(/\{(\w+)\}/g,(m,k)=>o[k]??'');
 export function register(c){
