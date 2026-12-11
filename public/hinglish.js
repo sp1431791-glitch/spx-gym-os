@@ -95,6 +95,9 @@ Object.assign(P,{
  'You do not have permission for this':'Aapke paas iski anumati nahi hai',
  'Bad base32':'Code galat hai',
  'Resume':'Chalu karein',
+ 'scanned again within 60 seconds, ignored':'Ek minute ke andar dobara scan hua, ignore kiya',
+ 'already checked in':'Pehle se check-in hai',
+ 'no open visit':'Koi khula check-in nahi hai',
  'Plan price filled in. You can change it.':'Plan ki keemat bhar di hai. Aap badal sakte hain.'
 });
 RX.unshift([/^Read as: (.+)$/,'Aise padha: $1'],[/^Renewed until (.+)$/,'$1 tak renew ho gaya'],[/^Saved as version (.+)$/,'Version $1 ke roop me save hua'],[/^Saved\. Receipt (.+)$/,'Save ho gaya. Raseed $1'],[/^Sent to (.+)$/,'$1 ko bhej diya'],[/^Member saved, photo failed: (.+)$/,'Member save ho gaya, photo nahi lagi: $1'],[/^Invoice (.+)$/,'Invoice $1'],[/^Pin set \(lagbhag /,'Pin set (lagbhag ']);

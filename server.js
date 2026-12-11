@@ -680,7 +680,7 @@ async function recordVisit(g,m,source,whenIso,kind,evid){
     const {rows:[open]}=await tx.query(`select id,check_in_at from attendance where member_id=$1 and visit_date=$2 and check_in_at is not null and check_out_at is null order by check_in_at desc limit 1`,[m,day]);
     if(kind==='out'||(kind==='toggle'&&open)){
       if(!open) return {note:'no open visit'};
-      if(new Date(whenIso)-new Date(open.check_in_at)<60000) return {duplicate:true,note:'scanned again within 60 seconds, ignored'};
+      if(source!=='manual'&&new Date(whenIso)-new Date(open.check_in_at)<60000) return {duplicate:true,note:'scanned again within 60 seconds, ignored'};
       await tx.query(`update attendance set check_out_at=$2 where id=$1`,[open.id,whenIso]); return {checked:'out',id:open.id};
     }
     if(open) return {duplicate:true,note:'already checked in'};
