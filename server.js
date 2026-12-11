@@ -153,7 +153,7 @@ R('POST','/api/password/recover',{public:true},async({b,ip})=>{
   return {data:{ok:true,recovery_code:fresh}};
 });
 R('GET','/api/me',{noAppGate:true},async({u})=>{
-  const gym=u.gym_id?(await db.query(`select id,name,city,address,lat,lng,geofence_radius_m,working_hours,gstin,status from gyms where id=$1`,[u.gym_id])).rows[0]:null;
+  const gym=u.gym_id?(await db.query(`select id,name,city,address,lat,lng,geofence_radius_m,working_hours,gstin,status,upi_id from gyms where id=$1`,[u.gym_id])).rows[0]:null;
   return {data:{user:u,gym,test_db:TEST_BANNER}};
 });
 R('PUT','/api/gym',{roles:['owner']},async({u,b})=>{
@@ -162,7 +162,9 @@ R('PUT','/api/gym',{roles:['owner']},async({u,b})=>{
   const rad=+b.geofence_radius_m||100; need(rad>=30&&rad<=500,'Radius must be 30 to 500 metres');
   const gst=(b.gstin||'').trim()||null; if(gst) need(/^[0-9A-Z]{15}$/.test(gst.toUpperCase()),'GSTIN must be 15 letters/numbers');
   const wh=b.working_hours||{}; need(typeof wh==='object','Bad working hours');
-  return {tx:async tx=>{ await tx.query(`update gyms set name=$2,city=$3,address=$4,lat=$5,lng=$6,geofence_radius_m=$7,working_hours=$8,gstin=$9 where id=$1`,[u.gym_id,String(b.name||'').trim()||'Gym',b.city||null,b.address||null,lat,lng,rad,JSON.stringify(wh),gst?gst.toUpperCase():null]); return {ok:true}; }};
+  const upi=(b.upi_id==null?'':String(b.upi_id).trim())||null;
+  if(upi) need(/^[a-zA-Z0-9._-]{2,64}@[a-zA-Z][a-zA-Z0-9.]{1,30}$/.test(upi),'UPI ID looks wrong. It should look like name@bank (for example 9876501234@ybl)');
+  return {tx:async tx=>{ await tx.query(`update gyms set name=$2,city=$3,address=$4,lat=$5,lng=$6,geofence_radius_m=$7,working_hours=$8,gstin=$9,upi_id=$10 where id=$1`,[u.gym_id,String(b.name||'').trim()||'Gym',b.city||null,b.address||null,lat,lng,rad,JSON.stringify(wh),gst?gst.toUpperCase():null,upi]); return {ok:true}; }};
 });
 R('GET','/api/plans',{roles:['owner','staff']},async()=>({tx:async tx=>(await tx.query(`select id,name,duration_days,price_paise,active from membership_plans order by price_paise`)).rows}));
 R('POST','/api/plans',{roles:['owner']},async({u,b})=>{
@@ -227,7 +229,7 @@ R('GET','/api/revenue',{roles:['owner']},async({q})=>{ const {from,to}=rangeOf(q
     coalesce(sum(amount_paise) filter (where status='paid' and (paid_at at time zone 'Asia/Kolkata')::date between $1 and $2 and method='upi_manual'),0)::int upi,
     coalesce(sum(amount_paise) filter (where status='paid' and (paid_at at time zone 'Asia/Kolkata')::date between $1 and $2 and method='razorpay'),0)::int online from payments`,[from,to])).rows[0]; return {range:{from,to},...r}; }}; });
 R('POST','/api/payments/manual',{roles:['owner','staff']},async({u,b})=>{
-  need(b.member_id,'Choose a member'); need(+b.amount_rupees>=0.01,'Enter an amount of at least 0.01 rupee'); need(['cash','upi_manual','other'].includes(b.method),'Choose cash, UPI or other');
+  need(b.member_id,'Choose a member'); need(+b.amount_rupees>=0.01,'Enter an amount of at least 0.01 rupee'); need(['cash','upi_manual','card','other'].includes(b.method),'Choose cash, UPI, card or other');
   const paise=Math.round(+b.amount_rupees*100); need(paise<=1e9,'Amount is too large');
   return {tx:async tx=>{
     const {rows:[m]}=await tx.query(`select id from members where id=$1 and deleted_at is null`,[b.member_id]); if(!m) throw new HttpErr(404,'Member not found');
@@ -291,6 +293,59 @@ R('POST','/api/payments/:id/refund-decision',{roles:['owner']},async({u,params,b
 R('GET','/api/payments/:id/receipt',{roles:['owner','staff']},async({params})=>({tx:async tx=>{
   const {rows:[p]}=await tx.query(`select p.receipt_no,p.amount_paise,p.method,p.paid_at,p.status,m.full_name,m.member_code,g.name gym,g.address,g.gstin,pl.name plan,ms.start_date,ms.end_date from payments p join members m on m.id=p.member_id join gyms g on g.id=p.gym_id left join memberships ms on ms.id=p.membership_id left join membership_plans pl on pl.id=ms.plan_id where p.id=$1`,[params.id]);
   if(!p) throw new HttpErr(404,'Payment not found'); if(!p.receipt_no||!['paid','refund_requested'].includes(p.status)) throw new HttpErr(400,'A receipt exists only for a paid payment'); return p; }}));
+// ---------- Fee collection without a gateway: the owner's UPI ID, the member's UPI intent link ----------
+// Nothing here moves money. The member's phone opens their own UPI app; the owner confirms the money arrived.
+const upiLink=(pa,pn,paise,note)=>{ const q=new URLSearchParams({pa,pn:pn||'Gym',am:(paise/100).toFixed(2),cu:'INR',tn:(note||'').slice(0,50)}); return 'upi://pay?'+q.toString(); };
+const d10x=v=>(v==null?null:(v instanceof Date?v.toISOString().slice(0,10):String(v).slice(0,10)));
+const memberFeeRow=async(tx,member_id)=>{ const {rows:[f]}=await tx.query(`select m.id member_id,m.full_name,m.member_code,m.status member_status,
+  ms.id membership_id,ms.start_date,ms.end_date,ms.fee_paise,pl.name plan_name,
+  coalesce((select sum(p.amount_paise)::int from payments p where p.member_id=m.id and p.status='paid'
+    and (p.membership_id=ms.id or (p.membership_id is null and ms.id is not null and (p.paid_at at time zone 'Asia/Kolkata')::date>=ms.start_date))),0) paid_paise
+  from members m
+  left join lateral (select * from memberships x where x.member_id=m.id order by x.end_date desc,x.created_at desc limit 1) ms on true
+  left join membership_plans pl on pl.id=ms.plan_id where m.id=$1 and m.deleted_at is null`,[member_id]);
+  const fee=f.fee_paise||0, paid=f.paid_paise||0, due=f.membership_id?Math.max(fee-paid,0):0;
+  const start=d10x(f.start_date), end=d10x(f.end_date);
+  const today=todayIST();
+  const late=due>0&&start?Math.max(0,Math.round((Date.parse(today)-Date.parse(start))/86400000)):0;
+  return {...f,fee_paise:fee,paid_paise:paid,due_paise:due,start_date:start,end_date:end,days_late:late,
+    fee_status:!f.membership_id?'no_plan':due===0?'paid':late>0?'overdue':'pending'};
+};
+R('GET','/api/member/dues',{roles:['member']},async({u})=>{ const m=await asMember(u); return {tx:async tx=>{
+  const f=await memberFeeRow(tx,m.id);
+  const {rows:[g]}=await tx.query(`select name,upi_id from gyms where id=$1`,[u.gym_id]);
+  const {rows:[pend]}=await tx.query(`select id,amount_paise,created_at from payments where member_id=$1 and status='pending' and provider='upi_intent' order by created_at desc limit 1`,[m.id]);
+  const link=g.upi_id&&f.due_paise>0?upiLink(g.upi_id,g.name,f.due_paise,'Fee '+f.member_code):null;
+  return {gym_name:g.name,upi_id:g.upi_id||null,due_paise:f.due_paise,fee_paise:f.fee_paise,paid_paise:f.paid_paise,
+    due_date:f.start_date,end_date:f.end_date,plan_name:f.plan_name||null,fee_status:f.fee_status,days_late:f.days_late,
+    upi_link:link,qr_svg:link?await QRCode.toString(link,{type:'svg',margin:1,color:{dark:'#000',light:'#fff'}}):null,
+    pending_verification:!!pend,pending_since:pend?pend.created_at:null}; }}; });
+// The member tapped the UPI button. Record it as pending verification so the owner knows to check their UPI app.
+R('POST','/api/member/upi-intent',{roles:['member']},async({u})=>{ const m=await asMember(u); rateLimit('upi:'+u.id,12,3600e3); return {tx:async tx=>{
+  const f=await memberFeeRow(tx,m.id); if(!(f.due_paise>0)) throw new HttpErr(400,'Nothing is due right now.');
+  const {rows:[g]}=await tx.query(`select name,upi_id from gyms where id=$1`,[u.gym_id]); if(!g.upi_id) throw new HttpErr(400,'The gym has not set a UPI ID yet.');
+  const {rows:[ex]}=await tx.query(`select id from payments where member_id=$1 and status='pending' and provider='upi_intent' and amount_paise=$2 limit 1`,[m.id,f.due_paise]);
+  if(!ex){ await tx.query(`select set_config('app.manual_entry','on',true)`);
+    await tx.query(`insert into payments (gym_id,member_id,membership_id,amount_paise,method,status,provider,payment_link_url,created_by) values ($1,$2,$3,$4,'upi_manual','pending','upi_intent',$5,$6)`,
+      [u.gym_id,m.id,f.membership_id,f.due_paise,upiLink(g.upi_id,g.name,f.due_paise,'Fee '+f.member_code),u.id]); }
+  return {ok:true,pending_verification:true}; }}; });
+// Owner saw the money in their UPI app: turn the pending record into a paid one with a receipt.
+R('POST','/api/payments/:id/confirm',{roles:['owner','staff']},async({u,params})=>{
+  return {tx:async tx=>{
+    const {rows:[p]}=await tx.query(`select id,member_id,membership_id,amount_paise,method from payments where id=$1 and gym_id=$2 and status='pending'`,[params.id,u.gym_id]);
+    if(!p) throw new HttpErr(404,'That payment is not pending.');
+    await tx.query(`select set_config('app.manual_entry','on',true)`);
+    const rc=await nextReceipt(tx,u.gym_id);
+    await tx.query(`update payments set status='paid',paid_at=now(),receipt_no=$2,upi_ref=coalesce(upi_ref,'confirmed by owner') where id=$1`,[p.id,rc]);
+    return {ok:true,receipt_no:rc}; },
+    after:r=>audit(u.gym_id,u.id,u.role,'PAYMENT_UPI_CONFIRMED','payments',params.id,{receipt_no:r.receipt_no})};
+});
+R('POST','/api/payments/:id/reject',{roles:['owner','staff']},async({u,params})=>{ return {tx:async tx=>{
+  const {rows:[p]}=await tx.query(`select id from payments where id=$1 and gym_id=$2 and status='pending'`,[params.id,u.gym_id]); if(!p) throw new HttpErr(404,'That payment is not pending.');
+  await tx.query(`select set_config('app.manual_entry','on',true)`);
+  await tx.query(`update payments set status='cancelled' where id=$1`,[p.id]); return {ok:true}; },
+  after:()=>audit(u.gym_id,u.id,u.role,'PAYMENT_UPI_REJECTED','payments',params.id)};
+});
 R('GET','/api/member/payments',{roles:['member']},async()=>({tx:async tx=>(await tx.query(`select id,amount_paise,method,status,receipt_no,paid_at,created_at from payments order by created_at desc limit 50`)).rows}));
 
 // ---------- Phase 5: voice commands + retention ----------
