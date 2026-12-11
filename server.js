@@ -17,6 +17,7 @@ import {parse as parseVoice,skeleton} from './voice.js';
 import {register as registerSaas,gate,memberLimitError,hasFeature,planOf} from './saas.js';
 import {register as registerReports,toCsv,toPdf} from './reports.js';
 import {register as registerFees,feeSummary} from './fees.js';
+import {parseImport,normPhone as strictPhone} from './import.js';
 import {classify,buildVisits,qrToken,qrStaticToken,verifyQr} from './attendance.js';
 const __dir = path.dirname(new URL(import.meta.url).pathname);
 const PORT = +process.env.PORT || 8080;
@@ -336,6 +337,41 @@ R('GET','/api/members',{roles:['owner','staff']},async({q})=>({tx:async tx=>{
   else if(q.filter==='pending') w.push(`exists(select 1 from payments pp where pp.member_id=m.id and pp.status='pending')`);
   return (await tx.query(`${MEMBER_SQL} where ${w.join(' and ')} order by m.created_at desc limit 500`,p)).rows;
 }}));
+// Paste-import: preview first, nothing is written until the owner confirms.
+const importPlans=async()=>(await db.query(`select id,name,price_paise,duration_days from membership_plans where active order by price_paise`)).rows;
+R('POST','/api/members/import/preview',{roles:['owner']},async({b})=>{
+  need(typeof b.text==='string'&&b.text.trim(),'Paste at least one line'); need(b.text.length<=60000,'That list is too long. Paste up to 500 lines at a time.');
+  const plans=await importPlans(); const rows=parseImport(b.text,plans);
+  need(rows.length<=500,'That is more than 500 members in one go. Split the list.');
+  return {data:{rows,plans}};
+});
+R('POST','/api/members/import',{roles:['owner']},async({u,b})=>{
+  need(b.confirm===true,'Confirm the import'); need(Array.isArray(b.rows)&&b.rows.length,'Nothing to add'); need(b.rows.length<=500,'Too many rows in one go');
+  const plans=await importPlans(); const created=[],failed=[];
+  for(const r of b.rows){
+    const name=String(r.name||'').trim(), phone=strictPhone(r.phone), plan=plans.find(p=>p.id===r.plan_id);
+    if(!plan){ failed.push({name,reason:'Plan not found'}); continue; }
+    if(name.length<2){ failed.push({name:name||'(no name)',reason:'No name'}); continue; }
+    if(!phone){ failed.push({name,reason:'Mobile number is not valid'}); continue; }
+    const start=String(r.start_date||'').match(/^\d{4}-\d{2}-\d{2}$/)?r.start_date:new Date(Date.now()+19800000).toISOString().slice(0,10);
+    const fee=r.fee_paise==null?plan.price_paise:Math.round(+r.fee_paise); const pay=r.payment_status==='paid'?'paid':'pending';
+    try{
+      const id=await db.transaction(async tx=>{
+        const dup=(await tx.query(`select 1 from members where gym_id=$1 and whatsapp_number=$2 and deleted_at is null`,[u.gym_id,phone])).rows.length;
+        if(dup) throw new HttpErr(409,'This number is already in your gym');
+        const m=(await tx.query(`insert into members (gym_id,member_code,full_name,whatsapp_number,joined_on) values ($1,next_member_code($1),$2,$3,$4) returning id,member_code`,[u.gym_id,name,phone,start])).rows[0];
+        const end=addDays(start,plan.duration_days);
+        const ms=(await tx.query(`insert into memberships (gym_id,member_id,plan_id,start_date,end_date,fee_paise,status) values ($1,$2,$3,$4,$5,$6,'active') returning id`,[u.gym_id,m.id,plan.id,start,end,fee])).rows[0];
+        if(fee>0){ await tx.query(`select set_config('app.manual_entry','on',true)`); const rc=pay==='paid'?await nextReceipt(tx,u.gym_id):null;
+          await tx.query(`insert into payments (gym_id,member_id,membership_id,amount_paise,method,status,paid_at,receipt_no,created_by) values ($1,$2,$3,$4,'cash',$5,$6,$7,$8)`,[u.gym_id,m.id,ms.id,fee,pay,pay==='paid'?new Date().toISOString():null,rc,u.id]); }
+        return {id:m.id,member_code:m.member_code};
+      });
+      created.push({name,phone,member_code:id.member_code,member_id:id.id});
+    }catch(e){ failed.push({name,reason:e instanceof HttpErr?e.message:'Could not add this line'}); }
+  }
+  await audit(u.gym_id,u.id,u.role,'MEMBERS_IMPORTED','members',null,{added:created.length,failed:failed.length});
+  return {data:{created,failed}};
+});
 R('GET','/api/members/export.csv',{roles:['owner']},async({u})=>({csv:true,tx:async tx=>{
   const rows=(await tx.query(`${MEMBER_SQL} where m.deleted_at is null order by m.member_code`)).rows;
   const esc=v=>{ v=v==null?'':String(v); if(/^[=+\-@]/.test(v)) v="'"+v; return '"'+v.replace(/"/g,'""')+'"'; }; // CSV injection guard
