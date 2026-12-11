@@ -39,6 +39,15 @@ export function register(c){
       await tx.query(`insert into subscriptions (gym_id,plan,price_paise,status,trial_ends_at) values ($1,'starter',(select price_paise from platform_plans where code='starter'),'trial',now()+($2||' days')::interval)`,[gid,String(td)]); });
     await audit(gid,u.id,u.role,'ADMIN_GYM_CREATED','gyms',gid); return {data:{id:gid}}; });
   R('POST','/api/admin/gyms/:id/phone',{roles:S},async({u,params,b})=>{ const ph=String(b.owner_phone||'').replace(/[^\d+]/g,'').slice(0,16)||null; if(ph&&ph.replace(/\D/g,'').length<10) throw new HttpErr(400,'Enter a phone number with at least 10 digits'); const r=await db.query(`update gyms set owner_phone=$2 where id=$1 and deleted_at is null returning id`,[params.id,ph]); if(!r.rows.length) throw new HttpErr(404,'Gym not found'); await audit(params.id,u.id,u.role,'ADMIN_GYM_PHONE','gyms',params.id,{owner_phone:ph}); return {data:{ok:true,owner_phone:ph}}; });
+  // Super admin: set a new password for a gym owner who lost theirs. Nothing is emailed; the admin tells them.
+  R('POST','/api/admin/gyms/:id/owner-password',{roles:S},async({u,params,b})=>{
+    need(String(b.new_password||'').length>=8,'New password must be at least 8 characters');
+    const {rows:[ow]}=await db.query(`select u.id,u.email from users u where u.gym_id=$1 and u.role='owner' and u.deleted_at is null order by u.created_at limit 1`,[params.id]);
+    if(!ow) throw new HttpErr(404,'This gym has no owner login yet');
+    await db.query(`update auth.users set password_hash=$2 where id=$1`,[ow.id,hashPw(String(b.new_password))]);
+    await audit(params.id,u.id,u.role,'ADMIN_OWNER_PASSWORD_SET','users',ow.id);
+    return {data:{ok:true,email:ow.email}};
+  });
   const gymAction=(path,fn)=>R('POST','/api/admin/gyms/:id/'+path,{roles:S},async({u,params,b})=>{ need(b.confirm===true,'Confirm this action'); const {rows:[g]}=await db.query(`select id,status from gyms where id=$1 and deleted_at is null`,[params.id]); if(!g) throw new HttpErr(404,'Gym not found'); const r=await fn(g,b,u); return {data:r}; });
   gymAction('suspend',async(g,b,u)=>{ need((b.reason||'').trim().length>=3,'Write the reason'); await db.query(`update gyms set status='suspended' where id=$1`,[g.id]); await audit(g.id,u.id,u.role,'ADMIN_SUSPEND','gyms',g.id,{reason:b.reason}); return {ok:true}; });
   gymAction('reactivate',async(g,b,u)=>{ need(g.status==='suspended','Gym is not suspended'); const s=(await db.query(`select status from subscriptions where gym_id=$1 order by created_at desc limit 1`,[g.id])).rows[0]; await db.query(`update gyms set status=$2 where id=$1`,[g.id,s?.status==='trial'?'trial':'active']); await audit(g.id,u.id,u.role,'ADMIN_REACTIVATE','gyms',g.id); return {ok:true}; });
