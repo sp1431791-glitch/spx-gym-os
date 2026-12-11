@@ -22,6 +22,7 @@ const pick = a => a[Math.floor(rnd() * a.length)];
 const q = v => v == null ? 'null' : "'" + String(v).replace(/'/g, "''") + "'";
 const uid = () => crypto.randomUUID();
 const hashPw = pw => { const salt = crypto.randomBytes(16).toString('hex'); return salt + ':' + crypto.scryptSync(pw, salt, 32).toString('hex'); };
+const clampToday = d => d > TODAY ? TODAY : d;
 const at = (day, hh, mm) => `${day}T${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}:00+05:30`;
 
 const PLANS = [
@@ -58,15 +59,15 @@ const PEOPLE = [
   ['Ayesha Siddiqui', 'M', 'expiring'],
   ['Rajat Bhardwaj', 'Q', 'expiring'],
   ['Meenakshi Awasthi', 'M', 'expiring'],
-  ['Harsh Vardhan Singh', 'M', 'overdue'],
-  ['Sana Parveen', 'M', 'overdue'],
-  ['Ankit Maurya', 'M', 'overdue'],
-  ['Divya Shukla', 'M', 'overdue'],
-  ['Rahul Nigam', 'Q', 'overdue'],
+  ['Harsh Vardhan Singh', 'M', 'pending'],
+  ['Sana Parveen', 'M', 'pending'],
+  ['Ankit Maurya', 'Q', 'pending'],
+  ['Divya Shukla', 'M', 'pending'],
+  ['Rahul Nigam', 'M', 'pending'],
   ['Shalini Dubey', 'M', 'overdue'],
   ['Arif Ansari', 'M', 'overdue'],
   ['Gaurav Sahu', 'M', 'overdue'],
-  ['Preeti Bajpai', 'H', 'overdue'],
+  ['Preeti Bajpai', 'M', 'overdue'],
   ['Manish Chaudhary', 'M', 'partial'],
   ['Zoya Khan', 'M', 'partial'],
   ['Tarun Lodhi', 'M', 'paused'],
@@ -95,7 +96,8 @@ PEOPLE.forEach(([name, planKey, cat], i) => {
     start = addDays(TODAY, -back); end = addDays(start, plan.days);
   }
   else if (cat === 'expiring') { end = addDays(TODAY, int(0, 6)); start = addDays(end, -plan.days); }
-  else if (cat === 'overdue') { end = addDays(TODAY, -int(2, 26)); start = addDays(end, -plan.days); }
+  else if (cat === 'pending') { start = addDays(TODAY, -int(3, 25)); end = addDays(start, plan.days); }
+  else if (cat === 'overdue') { end = addDays(TODAY, -int(2, 18)); start = addDays(end, -plan.days); }
   else if (cat === 'partial') { end = addDays(TODAY, int(10, 20)); start = addDays(end, -plan.days); }
   else if (cat === 'paused') { end = addDays(TODAY, -int(8, 18)); start = addDays(end, -plan.days); }
   else { start = addDays(TODAY, -3); end = addDays(start, plan.days); }
@@ -121,14 +123,14 @@ for (const m of members) {
   if (m.hasPrev) {
     const prev = { id: uid(), start: m.prevStart, end: addDays(m.start, -1), fee: m.plan.paise, status: 'expired' };
     memberships.push({ id: prev.id, member: m.id, plan: m.plan.id, start: prev.start, end: prev.end, fee: prev.fee, status: 'expired' });
-    payments.push({ id: uid(), member: m.id, membership: prev.id, amount: prev.fee, method: pick(payMethods), paid_at: at(addDays(prev.start, int(0, 2)), int(10, 20), int(0, 59)), receipt_no: receipts() });
+    payments.push({ id: uid(), member: m.id, membership: prev.id, amount: prev.fee, method: pick(payMethods), paid_at: at(clampToday(addDays(prev.start, int(0, 2))), int(10, 20), int(0, 59)), receipt_no: receipts() });
   }
   const cur = { id: uid(), start: m.start, end: m.end, fee: m.plan.paise, status: m.cat === 'paused' ? 'paused' : 'active' };
   memberships.push({ id: cur.id, member: m.id, plan: m.plan.id, start: cur.start, end: cur.end, fee: cur.fee, status: cur.status });
   // Money: everyone paid except the overdue group, who owe the whole cycle, and the partial pair.
-  if (m.cat === 'overdue') continue;
+  if (m.cat === 'overdue' || m.cat === 'pending') continue;
   const amount = m.cat === 'partial' ? Math.round(cur.fee / 2) : cur.fee;
-  const paidDay = addDays(cur.start, int(0, 2));
+  const paidDay = clampToday(addDays(cur.start, int(0, 2)));
   payments.push({ id: uid(), member: m.id, membership: cur.id, amount, method: pick(payMethods), paid_at: at(paidDay, int(10, 20), int(0, 59)), receipt_no: receipts() });
 }
 
@@ -190,8 +192,8 @@ push('-- Plans: monthly 1200, quarterly 3200, half yearly 5800, yearly 9500, per
 insertAll('membership_plans', 'id,gym_id,name,duration_days,price_paise',
   PLANS.map(p => `(${q(p.id)},${q(GYM)},${q(p.name)},${p.days},${p.paise})`));
 
-insertAll('members', 'id,gym_id,member_code,full_name,whatsapp_number,joined_on,status',
-  members.map(m => `(${q(m.id)},${q(GYM)},${q(m.code)},${q(m.name)},${q(m.phone)},${q(m.joined)},${q(m.status)})`));
+insertAll('members', 'id,gym_id,member_code,full_name,whatsapp_number,joined_on,status,created_at',
+  members.map(m => `(${q(m.id)},${q(GYM)},${q(m.code)},${q(m.name)},${q(m.phone)},${q(m.joined)},${q(m.status)},${q(at(m.joined, 10, int(0, 59)))})`));
 
 insertAll('memberships', 'id,gym_id,member_id,plan_id,start_date,end_date,fee_paise,status',
   memberships.map(x => `(${q(x.id)},${q(GYM)},${q(x.member)},${q(x.plan)},${q(x.start)},${q(x.end)},${x.fee},${q(x.status)})`));

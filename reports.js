@@ -12,9 +12,20 @@ export const TYPES={
   revenue:{title:'Kamai (sirf chuka hua)',cols:['Dauran','Payment','Cash (INR)','UPI (INR)','Online (INR)','Total (INR)'],
     sql:`select to_char((paid_at at time zone 'Asia/Kolkata')::date,$3) period,count(*)::int n,sum(amount_paise) filter (where method='cash')::int cash,sum(amount_paise) filter (where method='upi_manual')::int upi,sum(amount_paise) filter (where method='razorpay')::int online,sum(amount_paise)::int total from payments where status='paid' and (paid_at at time zone 'Asia/Kolkata')::date between $1 and $2 group by 1 order by 1`,
     map:r=>[r.period,r.n,R2(r.cash||0),R2(r.upi||0),R2(r.online||0),R2(r.total)]},
-  outstanding:{title:'Baaki payment',cols:['Member number','Naam','Kitna (INR)','Kab se'],
-    sql:`select m.member_code,m.full_name,p.amount_paise,p.created_at from payments p join members m on m.id=p.member_id where p.status='pending' and m.deleted_at is null order by p.created_at`,
-    map:r=>[r.member_code,r.full_name,R2(r.amount_paise),D(r.created_at)],noRange:true},
+  outstanding:{title:'Baaki payment',cols:['Member number','Naam','Kitna (INR)','Fee kab se'],
+    // Money still owed on each member's current membership, not only online payment records that
+    // were left pending: the owner sees the same dues here as on the Fees screen.
+    sql:`select m.member_code,m.full_name,
+      (ms.fee_paise - coalesce((select sum(p.amount_paise) from payments p where p.member_id=m.id and p.status='paid'
+        and (p.membership_id=ms.id or (p.membership_id is null and (p.paid_at at time zone 'Asia/Kolkata')::date>=ms.start_date))),0))::int due_paise,
+      ms.start_date
+      from members m
+      join lateral (select * from memberships x where x.member_id=m.id order by x.end_date desc,x.created_at desc limit 1) ms on true
+      where m.deleted_at is null and
+        (ms.fee_paise - coalesce((select sum(p.amount_paise) from payments p where p.member_id=m.id and p.status='paid'
+          and (p.membership_id=ms.id or (p.membership_id is null and (p.paid_at at time zone 'Asia/Kolkata')::date>=ms.start_date))),0))>0
+      order by ms.start_date`,
+    map:r=>[r.member_code,r.full_name,R2(r.due_paise),D(r.start_date)],noRange:true},
   new_members:{title:'Naye member',cols:['Jude','Member number','Naam','Plan'],
     sql:`select m.joined_on,m.member_code,m.full_name,(select p.name from memberships x join membership_plans p on p.id=x.plan_id where x.member_id=m.id order by x.start_date desc limit 1) plan from members m where m.deleted_at is null and m.joined_on between $1 and $2 order by m.joined_on`,
     map:r=>[D(r.joined_on),r.member_code,r.full_name,r.plan||'']},
@@ -31,7 +42,9 @@ export const TYPES={
     sql:`select o.created_at,o.workflow_code,m.full_name,o.status from outbox o left join members m on m.id=o.member_id where (o.created_at at time zone 'Asia/Kolkata')::date between $1 and $2 order by o.created_at`,
     map:r=>[T(r.created_at),r.workflow_code||'',r.full_name||'',r.status]},
 };
-const esc=v=>{ v=String(v??''); if(/^[=+\-@]/.test(v)) v="'"+v; return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v; };
+// A leading quote stops a spreadsheet from running a cell as a formula, but it must not be added to
+// ordinary values such as a +91 phone number: that would show as text in the owner's own export.
+const esc=v=>{ v=String(v??''); if(/^[=@\t\r]/.test(v)||(/^[+\-]/.test(v)&&!/^[+\-]?\d[\d\s-]*$/.test(v))) v="'"+v; return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v; };
 export const toCsv=(cols,rows)=>'\ufeff'+[cols.map(esc).join(',')].concat(rows.map(r=>r.map(esc).join(','))).join('\r\n')+'\r\n';
 // Small PDF writer: A4, Helvetica, text only, auto page breaks. No Devanagari (Helvetica cannot draw it).
 export function toPdf(title,sub,cols,rows){

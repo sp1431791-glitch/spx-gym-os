@@ -511,7 +511,9 @@ R('GET','/api/backup/export',{roles:['owner']},async({u})=>{
 });
 R('GET','/api/members/export.csv',{roles:['owner']},async({u})=>({csv:true,tx:async tx=>{
   const rows=(await tx.query(`${MEMBER_SQL} where m.deleted_at is null order by m.member_code`)).rows;
-  const esc=v=>{ v=v==null?'':String(v); if(/^[=+\-@]/.test(v)) v="'"+v; return '"'+v.replace(/"/g,'""')+'"'; }; // CSV injection guard
+  // A leading quote stops a spreadsheet from running a cell as a formula, but it must not be added to
+  // an ordinary +91 phone number: that would show up as text in the owner's own export.
+  const esc=v=>{ v=v==null?'':String(v); if(/^[=@\t\r]/.test(v)||(/^[+\-]/.test(v)&&!/^[+\-]?\d[\d\s-]*$/.test(v))) v="'"+v; return '"'+v.replace(/"/g,'""')+'"'; };
   const head=['Member ID','Name','WhatsApp','DOB','Joined','Status','Plan','Start','Expiry','Last fee charged (INR)','Paid (INR)','Custom monthly fee (INR)','Effective monthly fee (INR)'];
   const out=[head.map(esc).join(',')].concat(rows.map(r=>[r.member_code,r.full_name,r.whatsapp_number,D(r.dob),D(r.joined_on),r.status,r.plan_name,D(r.start_date),D(r.end_date),r.fee_paise!=null?r.fee_paise/100:'',r.paid_paise/100,r.custom_monthly_fee_paise!=null?r.custom_monthly_fee_paise/100:'',r.effective_monthly_fee_paise!=null?r.effective_monthly_fee_paise/100:''].map(esc).join(',')));
   return out.join('\n'); },after:async(d)=>audit(u.gym_id,u.id,u.role,'EXPORT','members',null,{count:d.split('\n').length-1})}));
