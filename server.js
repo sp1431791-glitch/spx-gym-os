@@ -239,7 +239,9 @@ registerAutomation({R,db,HttpErr,need,audit,todayIST,addDays,D,rateLimit,verifyS
 // ---------- Phase 3: payments ----------
 const WEBHOOK_SECRET = () => process.env.RAZORPAY_WEBHOOK_SECRET || '';
 const recoveryCode=()=>{ const A='ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; return Array.from(crypto.randomBytes(8)).map(x=>A[x%32]).join(''); };
-const nextReceipt = async (tx,gym)=>{ const c=(await tx.query(`select count(receipt_no)::int c from payments where gym_id=$1`,[gym])).rows[0].c; return 'RC-'+new Date().getUTCFullYear()+'-'+String(c+1).padStart(5,'0'); };
+// The next receipt number comes from the highest number already issued, not from a row count: a
+// deleted or voided row must never let the same number be handed out twice.
+const nextReceipt = async (tx,gym)=>{ const {rows:[r]}=await tx.query(`select coalesce(max(nullif(regexp_replace(receipt_no,'^.*-',''),'')::int),0) n from payments where gym_id=$1 and receipt_no is not null`,[gym]); return 'RC-'+new Date().getUTCFullYear()+'-'+String((r.n||0)+1).padStart(5,'0'); };
 R('GET','/api/payments',{roles:['owner','staff']},async({q})=>({tx:async tx=>{
   const st=['pending','paid','failed','refund_requested','refunded','cancelled'].includes(q.status)?q.status:null;
   return (await tx.query(`select p.id,p.amount_paise,p.method,p.status,p.receipt_no,p.paid_at,p.created_at,p.refund_approval,p.provider,p.payment_link_url,p.void_reason,p.voided_at,m.full_name,m.member_code,m.id as member_id from payments p join members m on m.id=p.member_id where ($1::text is null or p.status::text=$1) order by p.created_at desc limit 200`,[st])).rows; }}));
