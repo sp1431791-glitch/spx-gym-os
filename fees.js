@@ -24,12 +24,12 @@ export function shapeFee(r, today) {
   const start = d10(r.start_date), end = d10(r.end_date);
   const days_late = due > 0 && start ? Math.max(0, dayDiff(start, today)) : 0;
   const expired = end ? end < today : false;
-  const status = !r.membership_id ? 'no_plan' : due === 0 ? 'paid' : paid > 0 ? 'partial' : 'unpaid';
+  const status = !r.membership_id ? 'no_plan' : due === 0 ? 'paid' : days_late > 0 ? 'overdue' : paid > 0 ? 'partial' : 'pending';
   return {
     member_id: r.member_id, membership_id: r.membership_id, full_name: r.full_name, member_code: r.member_code,
     whatsapp_number: r.whatsapp_number, member_status: r.member_status,
     plan_name: r.plan_name || null, start_date: start, end_date: end,
-    fee_paise: fee, paid_paise: paid, due_paise: due, days_late, expired, fee_status: status
+    fee_paise: fee, paid_paise: paid, due_paise: due, days_late, expired, fee_status: status, due_date: start
   };
 }
 
@@ -40,6 +40,8 @@ export async function feeRows(tx, today) {
 
 export async function feeSummary(tx, today) {
   const rows = await feeRows(tx, today);
+  // Whoever owes money first, the longest-late member at the top. Paid members come after.
+  rows.sort((a, b) => (b.due_paise > 0) - (a.due_paise > 0) || b.days_late - a.days_late || String(a.full_name).localeCompare(String(b.full_name)));
   const pending = rows.filter(r => r.due_paise > 0);
   const first = today.slice(0, 7) + '-01';
   const collected = (await tx.query(
@@ -60,7 +62,16 @@ export function register(c) {
 
   // Owner: the fee list. Owner sees every member with the amount still owed and how many days late.
   R('GET', '/api/fees', { roles: ['owner', 'staff'] }, async () => ({
-    tx: async tx => feeSummary(tx, todayIST())
+    tx: async tx => {
+      const s = await feeSummary(tx, todayIST());
+      // Members who tapped "pay by UPI" and said they paid. The owner checks their UPI app, then confirms.
+      s.upi_pending = (await tx.query(
+        `select p.id, p.amount_paise, p.created_at, m.full_name, m.member_code
+           from payments p join members m on m.id = p.member_id
+          where p.status = 'pending' and p.provider = 'upi_intent' and m.deleted_at is null
+          order by p.created_at desc limit 50`)).rows;
+      return s;
+    }
   }));
 
   // Owner: write one message to one member, to everyone, or to everyone with a pending fee.
