@@ -126,8 +126,10 @@ R('POST','/api/login',{public:true},async({b,ip})=>{
     // A member can log in with the WhatsApp number the gym saved, no email needed.
     const phone=strictPhone(who);
     if(phone){ const rows=(await db.query(`select a.id,a.password_hash from auth.users a join users u on u.id=a.id join members m on m.user_id=u.id where m.whatsapp_number=$1 and m.deleted_at is null and u.deleted_at is null`,[phone])).rows;
-      if(rows.length>1) throw new HttpErr(409,'This number is in more than one gym. Log in with your email instead.');
-      a=rows[0]||null; }
+      if(rows.length>1) throw new HttpErr(409,'Ye number do gym me hai. Email se login karein.');
+      a=rows[0]||null;
+      if(!a){ const mem=(await db.query(`select count(*)::int n from members m where m.whatsapp_number=$1 and m.deleted_at is null`,[phone])).rows[0].n;
+        if(mem>0) throw new HttpErr(401,'Is number ka login abhi nahi bana. Apne gym se bolein ki wo aapka login banayein.'); } }
   }
   const {rows:[r0]}=await db.query(`select role from users where id=$1`,[a?a.id:'00000000-0000-0000-0000-000000000000']);
   const isSuper=!!(a&&r0&&r0.role==='super_admin');
