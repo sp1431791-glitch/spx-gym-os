@@ -9,8 +9,12 @@ export async function gate(db,u,method,path){
   if(!u.gym_id||['/api/me','/api/logout'].includes(path)) return null;
   const {rows:[g]}=await db.query(`select status from gyms where id=$1`,[u.gym_id]);
   if(!g||['suspended','cancelled'].includes(g.status)) return {code:403,msg:'This gym is suspended. Please contact support.'};
+  // TRIAL ENFORCEMENT IS OFF (owner decision, 11 Dec): there is no billing behind the trial yet,
+  // so a lapsed trial must never lock a gym out of its own app. The trial_days setting and the
+  // subscription rows stay in place; only the read-only lock below can suspend a gym, and only a
+  // super admin can set those statuses.
   if(method!=='GET'&&path!=='/api/support'){ const p=await planOf(db,u.gym_id);
-    if(p&&((p.status==='trial'&&p.trial_ends_at&&new Date(p.trial_ends_at)<new Date())||['cancelled','suspended','past_due'].includes(p.status))) return {code:402,msg:'Your plan has ended or payment is due. You can view data, but changes are paused. Contact support to renew.'}; }
+    if(p&&['cancelled','suspended','past_due'].includes(p.status)) return {code:402,msg:'Your plan has ended or payment is due. You can view data, but changes are paused. Contact support to renew.'}; }
   return null;
 }
 export async function memberLimitError(db,gym){ const p=await planOf(db,gym); const lim=p?.features?.members; if(!lim) return null; const {rows:[c]}=await db.query(`select count(*)::int n from members where gym_id=$1 and deleted_at is null`,[gym]); return c.n>=lim?`Your ${p.name} plan allows ${lim} members. Ask support to upgrade.`:null; }
