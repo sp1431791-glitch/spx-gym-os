@@ -72,11 +72,14 @@ export function parseImport(text, plans) {
       if (/^paid$/i.test(f)) { row.payment_status = 'paid'; continue; }
       if (/^(pending|unpaid)$/i.test(f)) { row.payment_status = 'pending'; continue; }
     }
-    if (!row.plan_id && plans.length) { row.plan_id = plans[0].id; row.plan_name = plans[0].name; }
+    // A plan name on the line that matches nothing is refused, never quietly swapped for another plan.
+    const strayPlan = row.plan_id || !plans.length ? null : fields.find((f, k) => k !== phoneIdx && k !== nameIdx && !parseDate(f) && !/^\d+(\.\d+)?$/.test(f) && !/^(paid|pending|unpaid|cash|upi)$/i.test(f));
+    if (!row.plan_id && !strayPlan && plans.length) { row.plan_id = plans[0].id; row.plan_name = plans[0].name; }
     if (!row.start_date) row.start_date = new Date(Date.now() + 19800000).toISOString().slice(0, 10);
     const anyDigits = fields.some(f => /^[+\d][\d\s\-()]{8,}$/.test(f));
     if (!row.phone) row.error = anyDigits ? 'That number does not look like a mobile number (it must be 10 digits and start with 6, 7, 8 or 9)' : 'No mobile number found on this line';
     else if (!row.name || row.name.length < 2 || /^[\d\s+\-()]+$/.test(row.name)) row.error = 'No name found on this line';
+    else if (strayPlan) row.error = 'This line says "' + strayPlan + '", which is not one of your plans. Add that plan in Plans, then paste the list again';
     else if (!row.plan_id) row.error = 'No membership plan yet. Create a plan first, then paste the list again';
     else if (row.fee_paise === null) row.fee_paise = plans.find(p => p.id === row.plan_id).price_paise;
     out.push(row);
