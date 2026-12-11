@@ -607,9 +607,9 @@ async function saveGymImage(tx,gymId,kind,dataUrl){
   await tx.query(`update gyms set ${col}_data=$2,${col}_mime=$3,${col}_ts=now() where id=$1`,[gymId,buf,mime]);
   return {ok:true,bytes:buf.length};
 }
-R('POST','/api/gym/image',{roles:['owner','staff']},async({u,body})=>{
-  const kind=body.kind==='cover'?'cover':'logo';
-  return {tx:async tx=>await saveGymImage(tx,u.gym_id,kind,body.data)};
+R('POST','/api/gym/image',{roles:['owner','staff']},async({u,b})=>{
+  const kind=b.kind==='cover'?'cover':'logo';
+  return {tx:async tx=>await saveGymImage(tx,u.gym_id,kind,b.data)};
 });
 R('GET','/api/gym/image',{roles:['owner','staff','member','admin']},async({q})=>{
   const kind=q.kind==='cover'?'cover':'logo';
