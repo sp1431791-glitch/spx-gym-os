@@ -18,6 +18,7 @@ import {register as registerSaas,gate,memberLimitError,hasFeature,planOf} from '
 import {register as registerReports,toCsv,toPdf} from './reports.js';
 import {register as registerFees,feeSummary} from './fees.js';
 import {parseImport,normPhone as strictPhone} from './import.js';
+import {register as registerAdminAuth} from './adminauth.js';
 import {classify,buildVisits,qrToken,qrStaticToken,verifyQr} from './attendance.js';
 const __dir = path.dirname(new URL(import.meta.url).pathname);
 const PORT = +process.env.PORT || 8080;
@@ -127,10 +128,15 @@ R('POST','/api/login',{public:true},async({b,ip})=>{
       if(rows.length>1) throw new HttpErr(409,'This number is in more than one gym. Log in with your email instead.');
       a=rows[0]||null; }
   }
-  if(!a||!a.password_hash||!checkPw(String(b.password||''),a.password_hash)) throw new HttpErr(401,usedNumber?'Wrong mobile number or password':'Wrong email or password');
-  { const {rows:[r0]}=await db.query(`select role from users where id=$1`,[a.id]); if(r0.role==='super_admin'){ const t=await P1.checkLoginCode(a.id,b.code); if(t.needed&&!t.ok) throw new HttpErr(401,t.bad?'Wrong or already used authenticator code':'Enter the 6-digit code from your authenticator app'); } }
+  const {rows:[r0]}=await db.query(`select role from users where id=$1`,[a?a.id:'00000000-0000-0000-0000-000000000000']);
+  const isSuper=!!(a&&r0&&r0.role==='super_admin');
+  if(isSuper){ const lk=await adminCtx.adminLockout(who); if(lk.wait_seconds>0) throw new HttpErr(429,`Too many wrong passwords on this account. Try again in ${lk.wait_seconds>=120?Math.ceil(lk.wait_seconds/60)+' minutes':lk.wait_seconds+' seconds'}.`); }
+  const pwOk=!!(a&&a.password_hash&&checkPw(String(b.password||''),a.password_hash));
+  if(isSuper) await adminCtx.adminAttempt(who,ip,pwOk);
+  if(!pwOk) throw new HttpErr(401,usedNumber?'Wrong mobile number or password':'Wrong email or password');
+  if(isSuper){ const t=await P1.checkLoginCode(a.id,b.code); if(t.needed&&!t.ok) throw new HttpErr(401,t.bad?'Wrong or already used authenticator code':'Enter the 6-digit code from your authenticator app'); }
   if(b.app){ const {rows:[ur]}=await db.query(`select role from users where id=$1`,[a.id]); if(!APP_ROLES[b.app]||!APP_ROLES[b.app].includes(ur.role)) throw new HttpErr(403,WRONG_APP[ur.role]||'This login does not belong in this app'); }
-  return {setCookie:a.id,data:{ok:true}};
+  return {setCookie:a.id,ttlSeconds:isSuper?12*3600:undefined,data:{ok:true}};
 });
 R('POST','/api/logout',{public:true},async()=>({clearCookie:true,data:{ok:true}}));
 // Password recovery with no email provider: the recovery code shown once at signup. Rotates on use.
@@ -201,6 +207,9 @@ R('POST','/api/admin/backup',{roles:['super_admin']},async({u,b})=>{ need(b.conf
 if(process.env.SEED_TEST==='1') R('GET','/api/_test/boom',{roles:['owner']},async()=>{ throw new Error('boom test for jane@example.com 9876543210'); });
 registerReports({R,HttpErr,need,todayIST,addDays});
 registerSaas({R,db,HttpErr,need,audit,rateLimit});
+// Super admin setup links, password rule, lockout and attempt log. The context object keeps the helpers.
+const adminCtx={R,db,HttpErr,need,audit,rateLimit,hashPw};
+registerAdminAuth(adminCtx);
 const P1={R,db,HttpErr,need,audit,rateLimit,KEY:SECRET}; registerPhase1(P1); registerPhase2(P1); registerBilling(P1); registerInstall(P1);
 registerAutomation({R,db,HttpErr,need,audit,todayIST,addDays,D,rateLimit,verifySig:verifyWebhook});
 // ---------- Phase 3: payments ----------
@@ -588,8 +597,10 @@ const server=http.createServer(async(req,res)=>{
   try{
     if(!url.pathname.startsWith('/api/')){
       const LI=/^\/i\/([a-z0-9]+)$/.exec(url.pathname); if(LI){ const h=await landingFor(db,LI[1]); if(!h){ res.writeHead(404,{'content-type':'text/plain'}); return res.end('This link is not valid.'); } res.writeHead(200,{'content-type':'text/html; charset=utf-8','cache-control':'no-store'}); return res.end(h); }
-      const AP=/^\/(member|owner|admin)$/.exec(url.pathname); if(AP){ res.writeHead(302,{location:'/'+AP[1]+'/'}); return res.end(); }
-      const AI=/^\/(member|owner|admin)\/$/.exec(url.pathname); if(AI){ const a=AI[1], nm={member:'SPX GYM Member',owner:'SPX GYM Owner',admin:'SPX GYM Admin'}[a];
+      const ADMIN_PATH='/ops-9c4d7b1e6a2f';
+      const AP=/^\/(member|owner)$/.exec(url.pathname); if(AP){ res.writeHead(302,{location:'/'+AP[1]+'/'}); return res.end(); }
+      if(url.pathname===ADMIN_PATH){ res.writeHead(302,{location:ADMIN_PATH+'/'}); return res.end(); }
+      const AI=/^\/(member|owner)\/$/.exec(url.pathname)||(url.pathname===ADMIN_PATH+'/'?[null,'admin']:null); if(AI){ const a=AI[1], nm={member:'SPX GYM Member',owner:'SPX GYM Owner',admin:'SPX GYM Admin'}[a];
         const html=fs.readFileSync(path.join(__dir,'public','index.html'),'utf8').replace('href="manifest.webmanifest"',`href="/${a}/manifest.webmanifest"`).replace('href="icon-192.png"',`href="/${a}/icon-192.png"`).replace('href="apple-touch-icon.png"',`href="/${a}/apple-touch-icon.png"`).replace('<title>SPX GYM OS</title>',`<title>${nm}</title><meta name="apple-mobile-web-app-title" content="${nm}"><script>window.SPX_APP="${a}"</script>`);
         const hbuf=Buffer.from(html);
         if(gzipOK(res,hbuf.length)){ res.writeHead(200,{'content-type':'text/html; charset=utf-8','cache-control':'no-cache','content-encoding':'gzip','vary':'Accept-Encoding'}); return res.end(zlib.gzipSync(hbuf)); }
@@ -617,7 +628,7 @@ const server=http.createServer(async(req,res)=>{
     if(req.method!=='GET') dashCache.clear();
     const out=await r.fn({u,b,q,params,ip,req,raw,res}); if(req.method!=='GET'&&++writeCount%100===0) analyzeNow();
     const headers={};
-    if(out.setCookie) headers['set-cookie']=`spx=${encodeURIComponent(sign(out.setCookie+':'+(Date.now()+7*864e5)))}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${7*86400}${https?'; Secure':''}`;
+    if(out.setCookie){ const ttl=(out.ttlSeconds||7*86400)*1000; headers['set-cookie']=`spx=${encodeURIComponent(sign(out.setCookie+':'+(Date.now()+ttl)))}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${Math.floor(ttl/1000)}${https?'; Secure':''}`; }
     if(out.clearCookie) headers['set-cookie']='spx=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0';
     let data=out.data;
     if(out.tx) data=await asUser(db,u.id,out.tx);
