@@ -577,16 +577,64 @@ function duesCard(du){ if(!du||du.fee_status==='no_plan') return '';
 }
 async function memberHome(){ shell('home',skel(),'');
  const hm=s=>s?new Date(s).toLocaleString('en-IN',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',timeZone:'Asia/Kolkata'}):'-';
- const render=async()=>{ try{ const d=await api('GET','/member/home'); const du=await api('GET','/member/dues').catch(()=>null); const ms=d.membership; const st=!ms?['No membership','bad']:ms.status==='active'&&D10(ms.end_date)>=new Date(Date.now()+19800000).toISOString().slice(0,10)?['Active','ok']:['Not active','bad'];
+ const render=async()=>{ if(window.__spxStopScan)try{window.__spxStopScan()}catch(e){} try{ const d=await api('GET','/member/home'); const du=await api('GET','/member/dues').catch(()=>null); const ms=d.membership; const st=!ms?['No membership','bad']:ms.status==='active'&&D10(ms.end_date)>=new Date(Date.now()+19800000).toISOString().slice(0,10)?['Active','ok']:['Not active','bad'];
   $('#v').innerHTML=`<div class="card"><h2>Hello, ${esc(d.member.full_name)}</h2><div class="mut">${esc(ME.gym?ME.gym.name:'')}</div><div style="margin-top:8px"><span class="pill ${st[1]}">${st[0]}</span> ${ms?`<span class="mut">${esc(ms.plan_name)} until ${D10(ms.end_date)}</span>`:''} ${d.days_left!=null?`<span class="pill ${d.days_left<0?'bad':d.days_left<=7?'warn':'ok'}" style="margin-left:6px">${d.days_left<0?L('ended','khatam'):d.days_left+L(' days left',' din baaki')}</span>`:''}</div>${d.days_left!=null&&d.days_left>=0&&d.days_left<=7?`<div class="mut" style="margin-top:6px">${L('Renew soon to keep checking in.','Check-in chaloo rakhne ke liye jaldi renew karein.')}</div>`:''}</div>
-  ${duesCard(du)}<div class="card"><h3>Check in at the gym</h3><button id="sc" style="width:100%">Scan gym QR code</button><div class="row" style="margin-top:8px;flex-wrap:nowrap"><input id="cd" placeholder="or paste the code shown at the gym" style="flex:1 1 auto;min-width:0"><button class="sec" id="cg" style="flex:0 0 84px">Go</button></div><div class="err" id="er"></div><p class="mut" style="margin-top:8px">${L('Coming in? Scan the code. Going out? Scan the same code again and your exit is recorded.','Aate waqt code scan karein. Jaate waqt wahi code phir scan karein, aapka check-out darj ho jayega.')}</p><video id="vd" playsinline style="display:none;width:100%;border-radius:12px;margin-top:8px"></video></div>
+  ${duesCard(du)}<div class="card"><h3>Check in at the gym</h3><button id="sc" style="width:100%">Scan gym QR code</button><div class="row" style="margin-top:8px;flex-wrap:nowrap"><input id="cd" placeholder="or paste the code shown at the gym" style="flex:1 1 auto;min-width:0"><button class="sec" id="cg" style="flex:0 0 84px">Go</button></div><div class="err" id="er"></div><p class="mut" style="margin-top:8px">${L('Coming in? Scan the code. Going out? Scan the same code again and your exit is recorded.','Aate waqt code scan karein. Jaate waqt wahi code phir scan karein, aapka check-out darj ho jayega.')}</p><video id="vd" playsinline muted style="display:none;width:100%;border-radius:12px;margin-top:8px"></video><div id="shint" class="mut" style="display:none;margin-top:6px">${L('Point the camera at the code at the desk.','Camera ko desk ke code par karein.')}<div><button class="sec sm" id="sstop" style="margin-top:6px">${L('Stop camera','Camera band karein')}</button></div></div></div>
   <div class="card"><h3>Location check-in (optional)</h3>${d.consent.location?`<p class="mut">Location is ON, only used when you tap the buttons below. This web app cannot track you in the background.</p><div class="row"><button id="le">I arrived</button><button class="sec" id="lx">I am leaving</button></div><button class="sec sm" id="lo" style="margin-top:8px">Turn location off</button><div class="err" id="le_er"></div>`:`<p class="mut">We only use your location to confirm you are at the gym. It is off now. You can use the QR code instead, always.</p><button class="sec" id="lc">Allow location for attendance</button>`}</div>
   <div class="card"><h3>Recent visits</h3>${d.visits.length?`<table>${d.visits.map(v=>`<tr><td>${hm(v.check_in_at)}</td><td>${v.check_out_at?hm(v.check_out_at):'inside'}</td><td>${esc(v.source)}</td></tr>`).join('')}</table>`:'<div class="mut" style="padding:8px 0">No visits yet.</div>'}</div>${d.messages&&d.messages.unread?`<a class="card" href="#/messages" style="text-decoration:none;color:inherit;display:block"><div class="row sp"><b>${d.messages.unread} new ${d.messages.unread===1?'message':t('messages').toLowerCase()}</b><span class="pill ok">new</span></div><div class="mut">${esc((d.messages.rows[0]||{}).title||'')}</div></a>`:''}`;
   const hlc=$('#hlc'); if(hlc) hlc.onclick=()=>{ localStorage.setItem('hideLocCard','1'); load(); };
   const pb=$('#payupi'); if(pb) pb.onclick=async()=>{ pb.disabled=true; try{ await api('POST','/member/upi-intent',{}); }catch(e){ toast(e.message) } try{ if(du&&du.upi_link) location.href=du.upi_link }catch(e){} setTimeout(render,800) };
   const ci=async tok=>{ try{ const r=await api('POST','/member/checkin',{token:tok}); toast(r.duplicate?(r.note==='already checked in'?L('You are already checked in today','Aaj aap pehle se andar hain'):L('Scanned again too soon. Try after a minute.','Abhi abhi scan hua hai. 1 minute baad phir try karein.')):(r.checked==='in'?L('Checked in','Check-in ho gaya'):L('Checked out','Check-out ho gaya'))); render() }catch(e){ $('#er').textContent=e.message } };
   $('#cg').onclick=()=>ci($('#cd').value.trim());
-  $('#sc').onclick=async()=>{ if(!('BarcodeDetector' in window)||!navigator.mediaDevices){ $('#er').textContent=L('This phone cannot scan inside the app. Paste the code shown at the gym instead.','Ye phone app me scan nahi kar sakta. Gym me dikha code yahan paste karein.'); return } try{ const v=$('#vd'); const st=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}}); v.srcObject=st; v.style.display='block'; await v.play(); const bd=new BarcodeDetector({formats:['qr_code']}); const loop=async()=>{ if(!v.srcObject) return; try{ const c=await bd.detect(v); if(c.length){ st.getTracks().forEach(t=>t.stop()); v.srcObject=null; v.style.display='none'; return ci(c[0].rawValue) } }catch{} setTimeout(loop,400) }; loop() }catch(e){ $('#er').textContent=L('Camera not allowed. Paste the code shown at the gym instead.','Camera ki ijazat nahi mili. Gym me dikha code yahan paste karein.') } };
+  // ---- Check-in by camera ----
+  // The camera is asked for first, on its own, so a blocked camera is reported as a blocked camera.
+  // The QR reader is chosen after that: BarcodeDetector only when it really lists qr_code, else the
+  // vendored jsQR (Android Chrome's BarcodeDetector often has no QR support, which used to surface
+  // here as a wrong "camera not allowed" message).
+  const scanCanvas=document.createElement('canvas');
+  const pasteHint=L('You can always check in with the code from the desk: type it in the box below.','Aap hamesha desk ka code neeche box me likh kar check-in kar sakte hain.');
+  const scanSay=(title,body,retry)=>{ const er=$('#er'); er.innerHTML=`<b>${esc(title)}</b>${body?`<div style="margin-top:4px">${body}</div>`:''}${retry?`<div style="margin-top:8px"><button class="sec sm" id="sretry">${L('Try the camera again','Camera dobara try karein')}</button></div>`:''}`; const rb=$('#sretry'); if(rb) rb.onclick=()=>startScan(); };
+  const scanStop=()=>{ const v=$('#vd'); try{ if(v&&v.srcObject){ v.srcObject.getTracks().forEach(t=>t.stop()); v.srcObject=null } }catch(e){} if(v) v.style.display='none'; const h=$('#shint'); if(h) h.style.display='none'; };
+  window.__spxStopScan=scanStop;
+  const cameraBlocked=()=>scanSay(L('Camera is blocked for this app','Is app ke liye camera band hai'),
+    L('In Chrome: the three dots at the top right, then Settings, Site settings, Camera, this site, Allow.','Chrome me: upar teen dots, phir Settings, Site settings, Camera, yeh site, Allow.')+'<div style="margin-top:6px">'+pasteHint+'</div>',true);
+  const cameraFailed=e=>{ const n=(e&&e.name)||'';
+    if(n==='NotAllowedError'||n==='PermissionDeniedError'||n==='SecurityError') return cameraBlocked();
+    if(n==='NotFoundError'||n==='DevicesNotFoundError') return scanSay(L('No camera found on this phone','Is phone me camera nahi mila'),pasteHint,false);
+    if(n==='NotReadableError'||n==='TrackStartError') return scanSay(L('The camera is busy in another app','Camera kisi doosre app me chal raha hai'),L('Close the other app or tab, then try again.','Doosra app ya tab band karein, phir try karein.')+'<div style="margin-top:6px">'+pasteHint+'</div>',true);
+    if(n==='OverconstrainedError'||n==='ConstraintNotSatisfiedError') return scanSay(L('This camera cannot use the setting we asked for','Camera is setting ko support nahi karta'),pasteHint,true);
+    return scanSay(L('The camera could not start','Camera shuru nahi ho paya'),(n?esc(n)+'. ':'')+pasteHint,true);
+  };
+  const scanFrame=async()=>{ const v=$('#vd'); if(!v||!v.videoWidth) return []; scanCanvas.width=v.videoWidth; scanCanvas.height=v.videoHeight; const cx=scanCanvas.getContext('2d',{willReadFrequently:true}); cx.drawImage(v,0,0,scanCanvas.width,scanCanvas.height); const img=cx.getImageData(0,0,scanCanvas.width,scanCanvas.height); const r=window.jsQR(img.data,img.width,img.height,{inversionAttempts:'dontInvert'}); return r&&r.data?[r.data]:[] };
+  let scanLoader=null;
+  const scanDecoder=async v=>{
+    try{ if('BarcodeDetector' in window){ const fm=window.BarcodeDetector.getSupportedFormats?await window.BarcodeDetector.getSupportedFormats():['qr_code']; if(fm&&fm.includes('qr_code')){ const bd=new window.BarcodeDetector({formats:['qr_code']}); return async()=>(await bd.detect(v)).map(x=>x.rawValue) } } }catch(e){}
+    if(!window.jsQR){ scanLoader=scanLoader||new Promise(ok=>{ const sc=document.createElement('script'); sc.src='/jsqr.js'; sc.onload=()=>ok(true); sc.onerror=()=>ok(false); document.head.appendChild(sc) }); await scanLoader }
+    return window.jsQR?scanFrame:null;
+  };
+  const startScan=async()=>{
+    const v=$('#vd'); $('#er').textContent='';
+    if(!window.isSecureContext) return scanSay(L('Scanning needs the https link','Scan karne ke liye https link chahiye'),pasteHint,false);
+    if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia) return scanSay(L('This browser cannot open the camera','Yeh browser camera nahi khol sakta'),pasteHint,false);
+    let st=null;
+    try{ st=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'}}}) }
+    catch(e){ if(e&&(e.name==='OverconstrainedError'||e.name==='ConstraintNotSatisfiedError')){ try{ st=await navigator.mediaDevices.getUserMedia({video:true}) }catch(e2){ return cameraFailed(e2) } } else return cameraFailed(e) }
+    v.srcObject=st; v.style.display='block'; try{ await v.play() }catch(e){}
+    const h=$('#shint'); if(h) h.style.display='block';
+    const detect=await scanDecoder(v);
+    if(!detect){ scanStop(); return scanSay(L('The camera works, but this browser cannot read QR codes','Camera chal gaya, lekin yeh browser QR code nahi padh sakta'),pasteHint,false) }
+    let tries=0;
+    const loop=async()=>{
+      if(!v.srcObject) return;
+      if(v.readyState>=2){ try{ const codes=await detect(); if(codes&&codes.length){ scanStop(); $('#er').textContent=''; return ci(String(codes[0])) } }catch(e){} }
+      tries++;
+      if(tries>400){ scanStop(); return scanSay(L('No QR code found','Koi QR code nahi mila'),L('Move closer to the code at the desk, or paste it below.','Code ke paas jayein, ya neeche paste karein.'),true) }
+      setTimeout(loop,300);
+    };
+    loop();
+  };
+  $('#sc').onclick=()=>startScan();
+  if($('#sstop')) $('#sstop').onclick=()=>{ scanStop(); $('#er').textContent='' };
   const cons=async g=>{ try{ await api('POST','/member/consent',{kind:'location',granted:g}); render() }catch(e){ toast(e.message) } };
   if($('#lc')) $('#lc').onclick=async()=>{ if(await confirmBox('Allow location?','Your location is used only to confirm attendance at the gym, only when you tap a button. You can turn it off any time on this screen.','Allow')) cons(true) };
   if($('#lo')) $('#lo').onclick=()=>cons(false);
