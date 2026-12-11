@@ -760,4 +760,7 @@ addEventListener('hashchange',route);route();
 const MONEY_RE=/^\d{0,7}(\.\d{0,2})?$/;
 function moneyState(el){ const v=String(el.value||''); const ok=MONEY_RE.test(v); const h=el.dataset.hint?document.getElementById(el.dataset.hint):null; el.style.borderColor=ok?'':'#E58A8F'; if(h){ if(!ok){ h.style.color='#E58A8F'; h.textContent=L('Only digits, like 1200 or 1200.50','Sirf ank likhein, jaise 1200 ya 1200.50'); } else { h.style.color=''; const n=Number(v); h.textContent=(v&&isFinite(n))?('\u20b9'+n.toLocaleString('en-IN')):''; } } return ok; }
 document.addEventListener('input',e=>{ const el=e.target; if(!el||!el.classList||!el.classList.contains('money')) return; moneyState(el); });
+// One sheet at a time: whenever a new modal is added, the older ones go. Repeated taps used to stack
+// five sheets on top of each other.
+new MutationObserver(ms=>{ ms.forEach(m=>m.addedNodes.forEach(n=>{ if(n&&n.classList&&n.classList.contains('modal')){ [...document.querySelectorAll('.modal')].forEach(x=>{ if(x!==n) x.remove() }); } })); }).observe(document.body,{childList:true});
 </script><script src="/hinglish.js"></script><script>if('serviceWorker' in navigator&&(location.protocol==='https:'||localStorage.getItem('spx_sw')==='1'))window.addEventListener('load',()=>navigator.serviceWorker.register('/sw.js').catch(()=>{}))</script></body></html>
