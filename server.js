@@ -116,8 +116,17 @@ R('POST','/api/signup',{public:true},async({b,ip,res})=>{
 });
 R('POST','/api/login',{public:true},async({b,ip})=>{
   rateLimit('login:'+ip,20,600e3);
-  const email=String(b.email||'').trim().toLowerCase();
-  const {rows:[a]}=await db.query(`select a.id,a.password_hash from auth.users a join users u on u.id=a.id where a.email=$1 and u.deleted_at is null`,[email]);
+  const who=String(b.email||'').trim();
+  let a=null;
+  if(/^\S+@\S+\.\S+$/.test(who)){
+    const {rows:[r]}=await db.query(`select a.id,a.password_hash from auth.users a join users u on u.id=a.id where a.email=$1 and u.deleted_at is null`,[who.toLowerCase()]); a=r||null;
+  }else{
+    // A member can log in with the WhatsApp number the gym saved, no email needed.
+    const phone=strictPhone(who);
+    if(phone){ const rows=(await db.query(`select a.id,a.password_hash from auth.users a join users u on u.id=a.id join members m on m.user_id=u.id where m.whatsapp_number=$1 and m.deleted_at is null and u.deleted_at is null`,[phone])).rows;
+      if(rows.length>1) throw new HttpErr(409,'This number is in more than one gym. Log in with your email instead.');
+      a=rows[0]||null; }
+  }
   if(!a||!a.password_hash||!checkPw(String(b.password||''),a.password_hash)) throw new HttpErr(401,'Wrong email or password');
   { const {rows:[r0]}=await db.query(`select role from users where id=$1`,[a.id]); if(r0.role==='super_admin'){ const t=await P1.checkLoginCode(a.id,b.code); if(t.needed&&!t.ok) throw new HttpErr(401,t.bad?'Wrong or already used authenticator code':'Enter the 6-digit code from your authenticator app'); } }
   if(b.app){ const {rows:[ur]}=await db.query(`select role from users where id=$1`,[a.id]); if(!APP_ROLES[b.app]||!APP_ROLES[b.app].includes(ur.role)) throw new HttpErr(403,WRONG_APP[ur.role]||'This login does not belong in this app'); }
@@ -153,6 +162,18 @@ R('POST','/api/plans',{roles:['owner']},async({u,b})=>{
   need(typeof b.name==='string'&&b.name.trim(),'Enter plan name'); need(b.name.trim().length<=60,'Plan name is too long (limit 60)'); need(+b.duration_days>0&&+b.duration_days<=3650,'Duration must be 1 to 3650 days'); need(+b.price_rupees>=0&&+b.price_rupees<=1e7,'Price must be between 0 and 1,00,00,000');
   return {tx:async tx=>{ try{ const r=await tx.query(`insert into membership_plans (gym_id,name,duration_days,price_paise) values ($1,$2,$3,$4) returning id`,[u.gym_id,b.name.trim(),+b.duration_days,Math.round(+b.price_rupees*100)]); return r.rows[0]; }catch(e){ if(/unique/.test(e.message)) throw new HttpErr(409,'A plan with this name already exists'); throw e; } }};
 });
+R('PATCH','/api/plans/:id',{roles:['owner']},async({u,params,b})=>{
+  need(typeof b.name==='string'&&b.name.trim(),'Enter plan name'); need(b.name.trim().length<=60,'Plan name is too long (limit 60)'); need(+b.duration_days>0&&+b.duration_days<=3650,'Duration must be 1 to 3650 days'); need(+b.price_rupees>=0&&+b.price_rupees<=1e7,'Price must be between 0 and 1,00,00,000');
+  return {tx:async tx=>{ try{ const r=await tx.query(`update membership_plans set name=$3,duration_days=$4,price_paise=$5 where id=$1 and gym_id=$2 returning id`,[params.id,u.gym_id,b.name.trim(),+b.duration_days,Math.round(+b.price_rupees*100)]); if(!r.rows.length) throw new HttpErr(404,'Plan not found'); return r.rows[0]; }catch(e){ if(/unique/.test(e.message)) throw new HttpErr(409,'A plan with this name already exists'); throw e; } }};
+});
+// A plan members are already on is never deleted: it is stopped, so old memberships keep their name and price.
+R('DELETE','/api/plans/:id',{roles:['owner']},async({u,params,b})=>{
+  need(b.confirm===true,'Confirm stopping this plan');
+  return {tx:async tx=>{ const {rows:[p]}=await tx.query(`select id from membership_plans where id=$1 and gym_id=$2`,[params.id,u.gym_id]); if(!p) throw new HttpErr(404,'Plan not found');
+    const used=(await tx.query(`select count(*)::int c from memberships where plan_id=$1`,[params.id])).rows[0].c;
+    if(used) await tx.query(`update membership_plans set active=false where id=$1`,[params.id]); else await tx.query(`delete from membership_plans where id=$1`,[params.id]);
+    return {stopped:true,kept_for:used}; }};
+});
 R('GET','/api/staff',{roles:['owner','staff']},async()=>({tx:async tx=>(await tx.query(`select s.id,u.full_name,s.title from staff s join users u on u.id=s.user_id`)).rows}));
 
 R('GET','/api/dashboard',{roles:['owner','staff']},async({u,q})=>{
@@ -170,7 +191,7 @@ R('GET','/api/dashboard',{roles:['owner','staff']},async({u,q})=>{
       pending_amount_paise:await one(`select coalesce(sum(amount_paise),0)::int c from payments where status='pending' and (created_at at time zone 'Asia/Kolkata')::date between $1 and $2`,[from,to]),
       expected_monthly_paise:await one(`select coalesce(sum(coalesce(m.custom_monthly_fee_paise, round(p.price_paise*30.0/p.duration_days)::int)),0)::int c from members m join lateral (select plan_id from memberships x where x.member_id=m.id and x.status='active' order by x.end_date desc limit 1) ms on true join membership_plans p on p.id=ms.plan_id where m.deleted_at is null and m.status='active'`),
       attendance:{today_visits:await one(`select count(*)::int c from attendance where visit_date=$1`,[today]),visits:await one(`select count(*)::int c from attendance where visit_date between $1 and $2`,[from,to])},
-      dues:await (async()=>{ const f=await feeSummary(tx,today); return {pending_paise:f.pending_paise,pending_count:f.pending_count,paid_count:f.paid_count,collected_month_paise:f.collected_month_paise}; })(),
+      dues:await (async()=>{ const f=await feeSummary(tx,today); const cr=(await tx.query(`select coalesce(sum(amount_paise),0)::int c from payments where status='paid' and (paid_at at time zone 'Asia/Kolkata')::date between $1 and $2`,[from,to])).rows[0].c; return {pending_paise:f.pending_paise,pending_count:f.pending_count,paid_count:f.paid_count,collected_month_paise:f.collected_month_paise,collected_range_paise:cr}; })(),
       revenue:u.role==='owner'?(await tx.query(`select coalesce(sum(amount_paise) filter (where status='paid' and (paid_at at time zone 'Asia/Kolkata')::date between $1 and $2),0)::int collected from payments`,[from,to])).rows[0].collected:null};
   }};
 });
@@ -366,7 +387,7 @@ R('POST','/api/members/import',{roles:['owner']},async({u,b})=>{
         const end=addDays(start,plan.duration_days);
         const ms=(await tx.query(`insert into memberships (gym_id,member_id,plan_id,start_date,end_date,fee_paise,status) values ($1,$2,$3,$4,$5,$6,'active') returning id`,[u.gym_id,m.id,plan.id,start,end,fee])).rows[0];
         if(fee>0){ await tx.query(`select set_config('app.manual_entry','on',true)`); const rc=pay==='paid'?await nextReceipt(tx,u.gym_id):null;
-          await tx.query(`insert into payments (gym_id,member_id,membership_id,amount_paise,method,status,paid_at,receipt_no,created_by) values ($1,$2,$3,$4,'cash',$5,$6,$7,$8)`,[u.gym_id,m.id,ms.id,fee,pay,pay==='paid'?new Date().toISOString():null,rc,u.id]); }
+          await tx.query(`insert into payments (gym_id,member_id,membership_id,amount_paise,method,status,paid_at,receipt_no,created_by) values ($1,$2,$3,$4,'cash',$5,$6,$7,$8)`,[u.gym_id,m.id,ms.id,fee,pay,pay==='paid'?start+'T12:00:00+05:30':null,rc,u.id]); }
         return {id:m.id,member_code:m.member_code};
       });
       created.push({name,phone,member_code:id.member_code,member_id:id.id});
@@ -494,12 +515,15 @@ R('GET','/api/attendance/qr-static',{roles:['owner','staff']},async({u})=>{ cons
   return {data:{token:tok,svg:await QRCode.toString(tok,{type:'svg',margin:2,color:{dark:'#000',light:'#fff'}})}}; });
 R('GET','/api/attendance/qr',{roles:['owner','staff']},async({u})=>{ const tok=qrToken(qrSecret(u.gym_id),u.gym_id); return {data:{token:tok,svg:await QRCode.toString(tok,{type:'svg',margin:1,color:{dark:'#000',light:'#fff'}}),valid_seconds:120,refresh_seconds:50}}; });
 R('POST','/api/members/:id/login',{roles:['owner']},async({u,params,b})=>{
-  need(/^\S+@\S+\.\S+$/.test(b.email||''),'Enter a valid email'); need((b.password||'').length>=8,'Password must be at least 8 characters');
-  const email=b.email.trim().toLowerCase(); const {rows:[m]}=await db.query(`select id,user_id,full_name from members where id=$1 and gym_id=$2 and deleted_at is null`,[params.id,u.gym_id]); if(!m) throw new HttpErr(404,'Member not found'); need(!m.user_id,'This member already has a login');
-  if((await db.query(`select 1 from auth.users where email=$1`,[email])).rows.length) throw new HttpErr(409,'This email is already registered');
+  need((b.password||'').length>=8,'Password must be at least 8 characters');
+  const email=String(b.email||'').trim().toLowerCase(); need(!email||/^\S+@\S+\.\S+$/.test(email),'Enter a valid email, or leave it empty');
+  const {rows:[m]}=await db.query(`select id,user_id,full_name,whatsapp_number from members where id=$1 and gym_id=$2 and deleted_at is null`,[params.id,u.gym_id]); if(!m) throw new HttpErr(404,'Member not found'); need(!m.user_id,'This member already has a login');
+  // No email needed: the member logs in with their WhatsApp number. The internal login key is never shown to anyone.
+  const loginKey=email||('m'+String(m.whatsapp_number||'').replace(/[^0-9]/g,'')+'.'+String(m.id).replace(/[^a-z0-9]/gi,'').slice(0,8)+'@members.local');
+  if((await db.query(`select 1 from auth.users where email=$1`,[loginKey])).rows.length) throw new HttpErr(409,'This email is already registered');
   const uid=crypto.randomUUID();
-  await db.transaction(async tx=>{ await tx.query(`insert into auth.users (id,email,password_hash) values ($1,$2,$3)`,[uid,email,hashPw(b.password)]); await tx.query(`insert into users (id,gym_id,role,full_name,email) values ($1,$2,'member',$3,$4)`,[uid,u.gym_id,m.full_name,email]); await tx.query(`update members set user_id=$1 where id=$2`,[uid,m.id]); });
-  await audit(u.gym_id,u.id,u.role,'MEMBER_LOGIN_CREATED','members',m.id); return {data:{ok:true}};
+  await db.transaction(async tx=>{ await tx.query(`insert into auth.users (id,email,password_hash) values ($1,$2,$3)`,[uid,email,hashPw(b.password)]); await tx.query(`insert into users (id,gym_id,role,full_name,email) values ($1,$2,'member',$3,$4)`,[uid,u.gym_id,m.full_name,email||null]); await tx.query(`update members set user_id=$1 where id=$2`,[uid,m.id]); });
+  await audit(u.gym_id,u.id,u.role,'MEMBER_LOGIN_CREATED','members',m.id); return {data:{ok:true,login:m.whatsapp_number||null,email:email||null}};
 });
 R('POST','/api/members/:id/password',{roles:['owner']},async({u,params,b})=>{
   need(b.confirm===true,'Confirm the password change'); need(String(b.password||'').length>=8,'Password must be at least 8 characters');
