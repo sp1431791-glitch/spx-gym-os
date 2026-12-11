@@ -212,8 +212,8 @@ async function route(){
   const my=++RS;const h=location.hash.replace(/^#\/?/,'')||'home',[page,arg]=h.split('/');
   try{ if(!ME){const r=await api('GET','/me');ME=r.user;ME.gym=r.gym;ME.test_db=r.test_db; if(ME.role!=='super_admin') applyBrand()}}catch(e){ME=null}
   if(my!==RS) return;
-  if(ME.role==='owner'&&!ME.gym.address&&!ME.gym.lat&&page!=='onboarding') return location.hash='#/onboarding',null;
   $('#banner').innerHTML=ME&&ME.test_db?'<div class="banner">DEMO - sample data for testing, not a real gym</div>':'';
+  if(ME&&ME.role==='owner'&&ME.gym&&!ME.gym.address&&!ME.gym.lat&&page!=='onboarding') return location.hash='#/onboarding',null;
   if(!ME) return page==='setup'?setupView(arg):page==='signup'?signupView():loginView();
   if(window.SPX_APP&&!({member:['member'],owner:['owner','staff'],admin:['super_admin']}[window.SPX_APP]).includes(ME.role)) return wrongApp();
   if(ME.role==='member'&&!['home','more','visits','receipts','messages',''].includes(page)){ location.hash='#/home'; return; }
