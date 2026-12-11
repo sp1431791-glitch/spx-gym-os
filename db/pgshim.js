@@ -46,7 +46,7 @@ export async function openDb({dataDir,url=process.env.DATABASE_URL}={}){
     pg.types.setTypeParser(1082,v=>v);
     pg.types.setTypeParser(1114,v=>v);
     pg.types.setTypeParser(1184,v=>v);
-    const pool=new pg.Pool({connectionString:url,max:+(process.env.PG_POOL_MAX||6),idleTimeoutMillis:30000,connectionTimeoutMillis:15000});
+    const pool=new pg.Pool({connectionString:url,max:+(process.env.PG_POOL_MAX||20),idleTimeoutMillis:30000,connectionTimeoutMillis:15000});
     pool.on('error',e=>console.error('pg pool error',e.message));
     const db=wrapPg(pool);
     if(process.env.PG_RESET==='1'){
