@@ -59,6 +59,43 @@ Object.assign(P,{
  'Forgot your password? Ask your gym owner to set a new one.':'Password bhool gaye? Gym owner se naya banwaein.'
 });
 RX.unshift([/^The member logs in with the WhatsApp number on this profile \((.+?)\), plus the password you set here\. An email is optional\. Tell them the password in person\. They log in at the Member app link \(More screen, Member app link\)\.$/,'Member is profile ke WhatsApp number ($1) aur yahan set kiya password se login karta hai. Email optional hai. Password unhe khud batayein. Login link: More screen par Member app link.']);
+// Added: toasts and inline messages that stayed English in Hinglish mode.
+Object.assign(P,{
+ 'Add a member first.':'Pehle member jodein.',
+ 'Allow pop-ups to print the QR':'QR print karne ke liye pop-up ki anumati dein',
+ 'Copied':'Copy ho gaya',
+ 'Copy is not allowed on this phone':'Is phone par copy ki anumati nahi hai',
+ 'Corrected':'Theek kar diya',
+ 'Deleted':'Delete ho gaya',
+ 'Gym added':'Gym jud gaya',
+ 'Location is blocked on this phone. Use the gym QR code instead.':'Is phone par location band hai. Gym ka QR code use karein.',
+ 'Location is not available. Use the QR code.':'Location available nahi hai. QR code use karein.',
+ 'Marked not received':'Nahi mila mark kiya',
+ 'Marked paid':'Chuka diya mark kiya',
+ 'Money received? Tap to confirm':'Paisa mila? Confirm karne ke liye dabayein',
+ 'Number saved':'Number save ho gaya',
+ 'Password changed':'Password badal gaya',
+ 'Password set. Tell the owner.':'Password set ho gaya. Owner ko bata dein.',
+ 'Payment confirmed':'Payment confirm ho gaya',
+ 'Payment recorded':'Payment darj ho gaya',
+ 'Refund request sent to the owner':'Refund ki request owner ko chali gayi',
+ 'Rolled back':'Purani halat me wapas',
+ 'Select the code and copy it':'Code select karke copy karein',
+ 'Sent to support':'Support ko bhej diya',
+ 'The two new passwords are not the same':'Dono naye password ek jaise nahi hain',
+ 'The two passwords are not the same':'Dono password ek jaise nahi hain',
+ 'Two-factor login is off':'Two-factor login band hai',
+ 'Two-factor login is on':'Two-factor login chalu hai',
+ 'Write a title and a message':'Vishay aur sandesh likhein',
+ 'Gym not found':'Gym nahi mila',
+ 'Not an encrypted SPX backup':'Ye encrypted SPX backup nahi hai',
+ 'One of the values is not valid':'Ek value sahi nahi hai',
+ 'Something went wrong. Please try again.':'Kuch galat ho gaya. Dobara koshish karein.',
+ 'Wrong backup key or damaged file':'Backup key galat hai ya file kharab hai',
+ 'You do not have permission for this':'Aapke paas iski anumati nahi hai',
+ 'Bad base32':'Code galat hai'
+});
+RX.unshift([/^Read as: (.+)$/,'Aise padha: $1'],[/^Renewed until (.+)$/,'$1 tak renew ho gaya'],[/^Saved as version (.+)$/,'Version $1 ke roop me save hua'],[/^Saved\. Receipt (.+)$/,'Save ho gaya. Raseed $1'],[/^Sent to (.+)$/,'$1 ko bhej diya'],[/^Member saved, photo failed: (.+)$/,'Member save ho gaya, photo nahi lagi: $1'],[/^Invoice (.+)$/,'Invoice $1'],[/^Pin set \(lagbhag /,'Pin set (lagbhag ']);
 let busy=false;
 function apply(root){ if(localStorage.getItem('lang')!=='hi'||busy) return; busy=true;
   try{ const w=document.createTreeWalker(root||document.body,NodeFilter.SHOW_TEXT,{acceptNode:n=>{const e=n.parentElement; return e&&!['SCRIPT','STYLE','TEXTAREA','INPUT'].includes(e.tagName)?NodeFilter.FILTER_ACCEPT:NodeFilter.FILTER_REJECT}}); const nodes=[]; let n; while(n=w.nextNode()) nodes.push(n);
