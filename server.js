@@ -664,7 +664,7 @@ R('POST','/api/members/:id/login',{roles:['owner']},async({u,params,b})=>{
   const loginKey=email||('m'+String(m.whatsapp_number||'').replace(/[^0-9]/g,'')+'.'+String(m.id).replace(/[^a-z0-9]/gi,'').slice(0,8)+'@members.local');
   if((await db.query(`select 1 from auth.users where email=$1`,[loginKey])).rows.length) throw new HttpErr(409,'This email is already registered');
   const uid=crypto.randomUUID();
-  await db.transaction(async tx=>{ await tx.query(`insert into auth.users (id,email,password_hash) values ($1,$2,$3)`,[uid,email,hashPw(b.password)]); await tx.query(`insert into users (id,gym_id,role,full_name,email) values ($1,$2,'member',$3,$4)`,[uid,u.gym_id,m.full_name,email||null]); await tx.query(`update members set user_id=$1 where id=$2`,[uid,m.id]); });
+  await db.transaction(async tx=>{ await tx.query(`insert into auth.users (id,email,password_hash) values ($1,$2,$3)`,[uid,loginKey,hashPw(b.password)]); await tx.query(`insert into users (id,gym_id,role,full_name,email) values ($1,$2,'member',$3,$4)`,[uid,u.gym_id,m.full_name,email||null]); await tx.query(`update members set user_id=$1 where id=$2`,[uid,m.id]); });
   await audit(u.gym_id,u.id,u.role,'MEMBER_LOGIN_CREATED','members',m.id); return {data:{ok:true,login:m.whatsapp_number||null,email:email||null}};
 });
 R('POST','/api/members/:id/password',{roles:['owner']},async({u,params,b})=>{
