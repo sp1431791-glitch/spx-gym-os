@@ -1,5 +1,7 @@
 // v2 Phase 2 (part 1): per-gym branding, feature flag overrides and limits, saved with a version history and rollback.
-export const FLAG_KEYS=['whatsapp','voice','ai_agent','reports','payments','multi_branch','member_app','workout_diet'];
+// Only features that really exist and really change behaviour are toggles here.
+// voice is enforced in the server (Pro plan). Everything else is always on for every gym.
+export const FLAG_KEYS=['voice'];
 export const LIMIT_KEYS={members:[1,100000],staff:[0,1000],branches:[1,100],storage_mb:[1,100000]};
 const HEX=/^#[0-9a-fA-F]{6}$/;
 export function cleanConfig(b,HttpErr){
