@@ -164,7 +164,7 @@ R('POST','/api/password/change',{noAppGate:true},async({u,b})=>{
   return {data:{ok:true}};
 });
 R('GET','/api/me',{noAppGate:true},async({u})=>{
-  const gym=u.gym_id?(await db.query(`select id,name,city,address,lat,lng,geofence_radius_m,working_hours,gstin,status,upi_id,absent_days from gyms where id=$1`,[u.gym_id])).rows[0]:null;
+  const gym=u.gym_id?(await db.query(`select id,name,city,address,lat,lng,geofence_radius_m,working_hours,gstin,status,upi_id,absent_days,(logo_ts is not null) as has_logo,(cover_ts is not null) as has_cover,(extract(epoch from logo_ts)*1000)::bigint as logo_v,(extract(epoch from cover_ts)*1000)::bigint as cover_v from gyms where id=$1`,[u.gym_id])).rows[0]:null;
   return {data:{user:u,gym,test_db:TEST_BANNER}};
 });
 R('PUT','/api/gym',{roles:['owner']},async({u,b})=>{
@@ -594,6 +594,35 @@ R('POST','/api/members/:id/photo',{roles:['owner','staff'],raw:true},async({u,pa
     const ok=(await tx.query(`select 1 from members where id=$1 and deleted_at is null`,[params.id])).rows.length; if(!ok) throw new HttpErr(404,'Member not found');
     const rel=`${u.gym_id}/${params.id}.${ct.split('/')[1]}`; const full=path.join(DATA_DIR,'photos',rel); fs.mkdirSync(path.dirname(full),{recursive:true}); fs.writeFileSync(full,raw);
     await tx.query(`update members set photo_path=$2 where id=$1`,[params.id,rel]); return {ok:true}; }};
+});
+
+/* ---- gym logo & cover ---- */
+async function saveGymImage(tx,gymId,kind,dataUrl){
+  const m=/^data:(image\/(png|jpeg|jpg|webp));base64,([A-Za-z0-9+/=]+)$/.exec(String(dataUrl||''));
+  if(!m) throw new HttpErr(400,'Sirf JPG, PNG ya WebP photo chalegi.');
+  const buf=Buffer.from(m[3],'base64');
+  if(buf.length>600*1024) throw new HttpErr(413,'Photo bahut badi hai. Chhoti photo chunein.');
+  const mime=m[1]==='image/jpg'?'image/jpeg':m[1];
+  const col=kind==='logo'?'logo':'cover';
+  await tx.query(`update gyms set ${col}_data=$2,${col}_mime=$3,${col}_ts=now() where id=$1`,[gymId,buf,mime]);
+  return {ok:true,bytes:buf.length};
+}
+R('POST','/api/gym/image',{roles:['owner','staff']},async({u,body})=>{
+  const kind=body.kind==='cover'?'cover':'logo';
+  return {tx:async tx=>await saveGymImage(tx,u.gym_id,kind,body.data)};
+});
+R('GET','/api/gym/image',{public:true},async({q})=>{
+  const kind=q.kind==='cover'?'cover':'logo';
+  const id=String(q.gym||'');
+  if(!/^[0-9a-f-]{36}$/i.test(id)) throw new HttpErr(404,'No image');
+  return {tx:async tx=>{
+    const r=(await tx.query(`select ${kind}_data as d,${kind}_mime as m from gyms where id=$1`,[id])).rows[0];
+    if(!r||!r.d) throw new HttpErr(404,'No image');
+    const ext=r.m==='image/png'?'png':r.m==='image/webp'?'webp':'jpg';
+    const full=path.join(DATA_DIR,'gymimg',id+'-'+kind+'.'+ext);
+    fs.mkdirSync(path.dirname(full),{recursive:true}); fs.writeFileSync(full,r.d);
+    return {photo:full};
+  }};
 });
 R('GET','/api/members/:id/photo',{roles:['owner','staff']},async({params})=>({tx:async tx=>{
   const r=(await tx.query(`select photo_path from members where id=$1`,[params.id])).rows[0]; if(!r||!r.photo_path) throw new HttpErr(404,'No photo'); return {photo:path.join(DATA_DIR,'photos',r.photo_path)}; }}));
