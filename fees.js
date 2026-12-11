@@ -9,7 +9,13 @@ select m.id as member_id, m.full_name, m.member_code, m.whatsapp_number, m.statu
     where p.member_id = m.id and p.status = 'paid'
       and (p.membership_id = ms.id
         or (p.membership_id is null and ms.id is not null
-            and (p.paid_at at time zone 'Asia/Kolkata')::date >= ms.start_date))), 0) as paid_paise
+            and (p.paid_at at time zone 'Asia/Kolkata')::date >= ms.start_date))), 0) as paid_paise,
+  (select p.id from payments p
+    where p.member_id = m.id and p.status = 'paid'
+      and (p.membership_id = ms.id
+        or (p.membership_id is null and ms.id is not null
+            and (p.paid_at at time zone 'Asia/Kolkata')::date >= ms.start_date))
+    order by p.created_at desc limit 1) as paid_payment_id
 from members m
 left join lateral (select * from memberships x where x.member_id = m.id order by x.end_date desc, x.created_at desc limit 1) ms on true
 left join membership_plans pl on pl.id = ms.plan_id
@@ -28,7 +34,7 @@ export function shapeFee(r, today) {
   return {
     member_id: r.member_id, membership_id: r.membership_id, full_name: r.full_name, member_code: r.member_code,
     whatsapp_number: r.whatsapp_number, member_status: r.member_status,
-    plan_name: r.plan_name || null, start_date: start, end_date: end,
+    plan_name: r.plan_name || null, start_date: start, end_date: end, paid_payment_id: r.paid_payment_id || null,
     fee_paise: fee, paid_paise: paid, due_paise: due, days_late, expired, fee_status: status, due_date: start
   };
 }

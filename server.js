@@ -67,6 +67,14 @@ function normPhone(p){ p=String(p||'').replace(/[\s-]/g,''); if(/^\d{10}$/.test(
 // Fee for one renewal: custom monthly fee x months in the plan (30 days = 1 month, at least 1), else the plan price.
 const feeFor=(custom,plan)=>custom?Math.round(custom*Math.max(1,Math.round(plan.duration_days/30))):plan.price_paise;
 const parseFee=v=>{ if(v===''||v==null) return null; need(/^\d{1,6}(\.\d{1,2})?$/.test(String(v).trim()),'Monthly fee must be a positive number, up to 2 decimals'); const n=Math.round(+v*100); need(n>0,'Monthly fee must be above zero'); need(n<=10000000,'Monthly fee is too high (maximum 100000 rupees)'); return n; };
+// Money a person types. Plain digits only, at most two decimals: no exponent, no minus, no commas,
+// and a ceiling, so an extra zero or "1e5" can never be saved as a huge payment.
+const parseRupees=(v,maxPaise=10000000)=>{ const s=String(v==null?'':v).trim();
+  need(/^\d{1,7}(\.\d{1,2})?$/.test(s),'Enter the amount in digits only, like 1200 or 1200.50');
+  const paise=Math.round(+s*100);
+  need(paise>=1,'Enter an amount of at least 0.01 rupee');
+  need(paise<=maxPaise,'That amount is too high for one entry (maximum '+(maxPaise/100).toLocaleString('en-IN')+'). Check the digits.');
+  return paise; };
 const IST=d=>new Date(d.getTime()+19800000);
 const D=v=>v==null?null:(v instanceof Date?v.toISOString().slice(0,10):String(v).slice(0,10));
 const iso = d => d.toISOString().slice(0,10);
@@ -181,12 +189,12 @@ R('PUT','/api/gym',{roles:['owner']},async({u,b})=>{
 });
 R('GET','/api/plans',{roles:['owner','staff']},async()=>({tx:async tx=>(await tx.query(`select id,name,duration_days,price_paise,active from membership_plans order by price_paise`)).rows}));
 R('POST','/api/plans',{roles:['owner']},async({u,b})=>{
-  need(typeof b.name==='string'&&b.name.trim(),'Enter plan name'); need(b.name.trim().length<=60,'Plan name is too long (limit 60)'); need(+b.duration_days>0&&+b.duration_days<=3650,'Duration must be 1 to 3650 days'); need(+b.price_rupees>=0&&+b.price_rupees<=1e7,'Price must be between 0 and 1,00,00,000');
-  return {tx:async tx=>{ try{ const r=await tx.query(`insert into membership_plans (gym_id,name,duration_days,price_paise) values ($1,$2,$3,$4) returning id`,[u.gym_id,b.name.trim(),+b.duration_days,Math.round(+b.price_rupees*100)]); return r.rows[0]; }catch(e){ if(/unique/.test(e.message)) throw new HttpErr(409,'A plan with this name already exists'); throw e; } }};
+  need(typeof b.name==='string'&&b.name.trim(),'Enter plan name'); need(b.name.trim().length<=60,'Plan name is too long (limit 60)'); need(+b.duration_days>0&&+b.duration_days<=3650,'Duration must be 1 to 3650 days'); const paise=parseRupees(b.price_rupees,100000000);
+  return {tx:async tx=>{ try{ const r=await tx.query(`insert into membership_plans (gym_id,name,duration_days,price_paise) values ($1,$2,$3,$4) returning id`,[u.gym_id,b.name.trim(),+b.duration_days,paise]); return r.rows[0]; }catch(e){ if(/unique/.test(e.message)) throw new HttpErr(409,'A plan with this name already exists'); throw e; } }};
 });
 R('PATCH','/api/plans/:id',{roles:['owner']},async({u,params,b})=>{
-  need(typeof b.name==='string'&&b.name.trim(),'Enter plan name'); need(b.name.trim().length<=60,'Plan name is too long (limit 60)'); need(+b.duration_days>0&&+b.duration_days<=3650,'Duration must be 1 to 3650 days'); need(+b.price_rupees>=0&&+b.price_rupees<=1e7,'Price must be between 0 and 1,00,00,000');
-  return {tx:async tx=>{ try{ const r=await tx.query(`update membership_plans set name=$3,duration_days=$4,price_paise=$5 where id=$1 and gym_id=$2 returning id`,[params.id,u.gym_id,b.name.trim(),+b.duration_days,Math.round(+b.price_rupees*100)]); if(!r.rows.length) throw new HttpErr(404,'Plan not found'); return r.rows[0]; }catch(e){ if(/unique/.test(e.message)) throw new HttpErr(409,'A plan with this name already exists'); throw e; } }};
+  need(typeof b.name==='string'&&b.name.trim(),'Enter plan name'); need(b.name.trim().length<=60,'Plan name is too long (limit 60)'); need(+b.duration_days>0&&+b.duration_days<=3650,'Duration must be 1 to 3650 days'); const paise=parseRupees(b.price_rupees,100000000);
+  return {tx:async tx=>{ try{ const r=await tx.query(`update membership_plans set name=$3,duration_days=$4,price_paise=$5 where id=$1 and gym_id=$2 returning id`,[params.id,u.gym_id,b.name.trim(),+b.duration_days,paise]); if(!r.rows.length) throw new HttpErr(404,'Plan not found'); return r.rows[0]; }catch(e){ if(/unique/.test(e.message)) throw new HttpErr(409,'A plan with this name already exists'); throw e; } }};
 });
 // A plan members are already on is never deleted: it is stopped, so old memberships keep their name and price.
 R('DELETE','/api/plans/:id',{roles:['owner']},async({u,params,b})=>{
@@ -234,16 +242,17 @@ const recoveryCode=()=>{ const A='ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; return Arra
 const nextReceipt = async (tx,gym)=>{ const c=(await tx.query(`select count(receipt_no)::int c from payments where gym_id=$1`,[gym])).rows[0].c; return 'RC-'+new Date().getUTCFullYear()+'-'+String(c+1).padStart(5,'0'); };
 R('GET','/api/payments',{roles:['owner','staff']},async({q})=>({tx:async tx=>{
   const st=['pending','paid','failed','refund_requested','refunded','cancelled'].includes(q.status)?q.status:null;
-  return (await tx.query(`select p.id,p.amount_paise,p.method,p.status,p.receipt_no,p.paid_at,p.created_at,p.refund_approval,p.provider,p.payment_link_url,m.full_name,m.member_code,m.id as member_id from payments p join members m on m.id=p.member_id where ($1::text is null or p.status::text=$1) order by p.created_at desc limit 200`,[st])).rows; }}));
+  return (await tx.query(`select p.id,p.amount_paise,p.method,p.status,p.receipt_no,p.paid_at,p.created_at,p.refund_approval,p.provider,p.payment_link_url,p.void_reason,p.voided_at,m.full_name,m.member_code,m.id as member_id from payments p join members m on m.id=p.member_id where ($1::text is null or p.status::text=$1) order by p.created_at desc limit 200`,[st])).rows; }}));
 R('GET','/api/revenue',{roles:['owner']},async({q})=>{ const {from,to}=rangeOf(q); return {tx:async tx=>{
   const r=(await tx.query(`select coalesce(sum(amount_paise) filter (where status='paid' and (paid_at at time zone 'Asia/Kolkata')::date between $1 and $2),0)::int collected,
     coalesce(sum(amount_paise) filter (where status='pending'),0)::int pending, coalesce(sum(amount_paise) filter (where status='refunded' and (created_at at time zone 'Asia/Kolkata')::date between $1 and $2),0)::int refunded,
     coalesce(sum(amount_paise) filter (where status='paid' and (paid_at at time zone 'Asia/Kolkata')::date between $1 and $2 and method='cash'),0)::int cash,
     coalesce(sum(amount_paise) filter (where status='paid' and (paid_at at time zone 'Asia/Kolkata')::date between $1 and $2 and method='upi_manual'),0)::int upi,
-    coalesce(sum(amount_paise) filter (where status='paid' and (paid_at at time zone 'Asia/Kolkata')::date between $1 and $2 and method='razorpay'),0)::int online from payments`,[from,to])).rows[0]; return {range:{from,to},...r}; }}; });
+    coalesce(sum(amount_paise) filter (where status='paid' and (paid_at at time zone 'Asia/Kolkata')::date between $1 and $2 and method='razorpay'),0)::int online,
+    coalesce(sum(amount_paise) filter (where status='paid' and (paid_at at time zone 'Asia/Kolkata')::date between $1 and $2 and method='card'),0)::int card,
+    coalesce(sum(amount_paise) filter (where status='paid' and (paid_at at time zone 'Asia/Kolkata')::date between $1 and $2 and method='other'),0)::int other from payments`,[from,to])).rows[0]; return {range:{from,to},...r}; }}; });
 R('POST','/api/payments/manual',{roles:['owner','staff']},async({u,b})=>{
-  need(b.member_id,'Choose a member'); need(+b.amount_rupees>=0.01,'Enter an amount of at least 0.01 rupee'); need(['cash','upi_manual','card','other'].includes(b.method),'Choose cash, UPI, card or other');
-  const paise=Math.round(+b.amount_rupees*100); need(paise<=1e9,'Amount is too large');
+  need(b.member_id,'Choose a member'); const paise=parseRupees(b.amount_rupees); need(['cash','upi_manual','card','other'].includes(b.method),'Choose cash, UPI, card or other');
   return {tx:async tx=>{
     const {rows:[m]}=await tx.query(`select id from members where id=$1 and deleted_at is null`,[b.member_id]); if(!m) throw new HttpErr(404,'Member not found');
     await tx.query(`select set_config('app.manual_entry','on',true)`);
@@ -253,7 +262,7 @@ R('POST','/api/payments/manual',{roles:['owner','staff']},async({u,b})=>{
 });
 // Payment link. MOCK MODE: no Razorpay call. A live link needs the owner's Razorpay keys in the server environment.
 R('POST','/api/payments/link',{roles:['owner','staff']},async({u,b})=>{
-  need(b.member_id,'Choose a member'); need(+b.amount_rupees>0,'Enter an amount above zero'); const paise=Math.round(+b.amount_rupees*100);
+  need(b.member_id,'Choose a member'); const paise=parseRupees(b.amount_rupees);
   const live=!!process.env.RAZORPAY_KEY_ID&&!!process.env.RAZORPAY_KEY_SECRET;
   if(live) throw new HttpErr(501,'Live Razorpay calls are not built in this version. Remove the keys to use test mode.');
   return {tx:async tx=>{
@@ -287,6 +296,18 @@ R('POST','/api/webhooks/razorpay',{public:true,raw:true,webhook:true},async({raw
     await tx.query(`insert into audit_logs (gym_id,action,table_name,row_id,after) values ($1,'PAYMENT_VERIFIED','payments',$2,'{"via":"verified razorpay webhook"}')`,[p.gym_id,p.id]);
     return {data:{ok:true,status:'paid'}};
   });
+});
+// Voiding a wrong payment: the receipt keeps its number, the reason is stored, and every total,
+// due list, report and receipt page recalculates because they only count payments with status 'paid'.
+R('POST','/api/payments/:id/void',{roles:['owner']},async({u,params,b})=>{
+  const reason=String(b.reason||'').trim(); need(reason.length>=3,'Write why this payment is being voided'); need(reason.length<=200,'Keep the reason under 200 characters');
+  return {tx:async tx=>{
+    const {rows:[p]}=await tx.query(`select id,status,receipt_no,amount_paise from payments where id=$1 for update`,[params.id]);
+    if(!p) throw new HttpErr(404,'Payment not found');
+    if(p.status!=='paid') throw new HttpErr(400,'Only a paid payment can be voided');
+    await tx.query(`update payments set status='cancelled',void_reason=$2,voided_at=now(),voided_by=$3 where id=$1`,[p.id,reason,u.id]);
+    return {ok:true,receipt_no:p.receipt_no,amount_paise:p.amount_paise}; },
+    after:async r=>audit(u.gym_id,u.id,u.role,'PAYMENT_VOIDED','payments',params.id,{reason,receipt_no:r.receipt_no,amount_paise:r.amount_paise})};
 });
 R('POST','/api/payments/:id/refund-request',{roles:['owner','staff']},async({u,params,b})=>{
   need((b.reason||'').trim().length>=3,'Write the reason for the refund');
@@ -573,8 +594,7 @@ R('POST','/api/members/:id/renew',{roles:['owner','staff']},async({u,params,b})=
     const {rows:[last]}=await tx.query(`select max(end_date) e from memberships where member_id=$1 and status in ('active','expired')`,[m.id]);
     const today=todayIST(); const lastEnd=D(last.e); const start=lastEnd&&lastEnd>=today?addDays(lastEnd,1):today; const end=addDays(start,plan.duration_days);
     await tx.query(`update memberships set status='expired' where member_id=$1 and status='active' and end_date<$2`,[m.id,today]);
-    const fee=b.fee_rupees===''||b.fee_rupees==null?feeFor(m.cf,plan):Math.round(+b.fee_rupees*100);
-    need(Number.isFinite(fee)&&fee>=0&&fee<=1e9,'Fee must be between 0 and 1,00,00,000');
+    const fee=b.fee_rupees===''||b.fee_rupees==null?feeFor(m.cf,plan):parseRupees(b.fee_rupees);
     const ms=(await tx.query(`insert into memberships (gym_id,member_id,plan_id,start_date,end_date,fee_paise,status) values ($1,$2,$3,$4,$5,$6,'active') returning id`,[u.gym_id,m.id,plan.id,start,end,fee])).rows[0];
     await tx.query(`update members set status='active' where id=$1`,[m.id]);
     await tx.query(`select set_config('app.manual_entry','on',true)`);
@@ -728,7 +748,7 @@ const MIME={'.html':'text/html; charset=utf-8','.js':'text/javascript','.css':'t
 const server=http.createServer(async(req,res)=>{
   const url=new URL(req.url,'http://x'); const ip=req.socket.remoteAddress;
   // Security headers on every response. HSTS is sent only when the request came over HTTPS (behind the host's proxy).
-  res.setHeader('X-Content-Type-Options','nosniff'); res.setHeader('X-Frame-Options','DENY'); res.setHeader('Referrer-Policy','same-origin'); res.setHeader('Permissions-Policy','geolocation=(self), microphone=(self), camera=()');
+  res.setHeader('X-Content-Type-Options','nosniff'); res.setHeader('X-Frame-Options','DENY'); res.setHeader('Referrer-Policy','same-origin'); res.setHeader('Permissions-Policy','geolocation=(self), microphone=(self), camera=(self)');
   res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'");
   const https=req.headers['x-forwarded-proto']==='https'||process.env.COOKIE_SECURE==='1'; if(https) res.setHeader('Strict-Transport-Security','max-age=31536000');
   try{
