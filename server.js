@@ -613,6 +613,13 @@ R('POST','/api/gym/image',{roles:['owner','staff']},async({u,b})=>{
   const kind=b.kind==='cover'?'cover':'logo';
   return {tx:async tx=>await saveGymImage(tx,u.gym_id,kind,b.data)};
 });
+R('GET','/api/gym/brand',{public:true},async({q})=>{
+  const id=String(q.gym||'');
+  if(!/^[0-9a-f-]{36}$/i.test(id)) throw new HttpErr(404,'Not found');
+  const {rows:[g]}=await db.query(`select name,(logo_ts is not null) as has_logo,(extract(epoch from logo_ts)*1000)::bigint as logo_v from gyms where id=$1 and deleted_at is null`,[id]);
+  if(!g) throw new HttpErr(404,'Not found');
+  return {data:g};
+});
 R('GET','/api/gym/image',{roles:['owner','staff','member','admin']},async({q})=>{
   const kind=q.kind==='cover'?'cover':'logo';
   const id=String(q.gym||'');
