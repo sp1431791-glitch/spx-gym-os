@@ -152,6 +152,17 @@ R('POST','/api/password/recover',{public:true},async({b,ip})=>{
   await audit(u.gym_id,u.id,'owner','PASSWORD_RECOVERED','users',u.id);
   return {data:{ok:true,recovery_code:fresh}};
 });
+// Anyone logged in can change their own password. They must type the current one.
+R('POST','/api/password/change',{noAppGate:true},async({u,b})=>{
+  need(String(b.current_password||'').length,'Enter your current password');
+  need(String(b.new_password||'').length>=8,'New password must be at least 8 characters');
+  need(String(b.new_password)!==String(b.current_password),'The new password must be different from the old one');
+  const {rows:[a]}=await db.query(`select password_hash from auth.users where id=$1`,[u.id]);
+  if(!a||!checkPw(String(b.current_password),a.password_hash)) throw new HttpErr(400,'Your current password is wrong');
+  await db.query(`update auth.users set password_hash=$2 where id=$1`,[u.id,hashPw(String(b.new_password))]);
+  await audit(u.gym_id,u.id,u.role,'PASSWORD_CHANGED','users',u.id);
+  return {data:{ok:true}};
+});
 R('GET','/api/me',{noAppGate:true},async({u})=>{
   const gym=u.gym_id?(await db.query(`select id,name,city,address,lat,lng,geofence_radius_m,working_hours,gstin,status,upi_id,absent_days from gyms where id=$1`,[u.gym_id])).rows[0]:null;
   return {data:{user:u,gym,test_db:TEST_BANNER}};
