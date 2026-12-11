@@ -288,7 +288,7 @@ function onboarding(){const g=ME.gym;shell('more',`<div class="card"><h3>Step 1 
 <div class="row" style="align-items:center"><div style="flex:1"><label style="margin-top:0">Logo</label><div class="mut">${L('Shown at the top of your app and your members app.','Aapke app aur member app ke upar dikhta hai.')}</div></div><div style="flex:0">${(ME.gym&&ME.gym.has_logo)?`<img src="${gymImgUrl('logo')}" alt="" style="height:44px;max-width:110px;object-fit:contain;background:#000;border-radius:8px;padding:3px">`:'<div class="mut">-</div>'}</div></div>
 <input id="uplogo" type="file" accept="image/*" style="margin-top:8px">
 <label>${L('Cover photo','Cover photo')}</label>
-${(ME.gym&&ME.gym.has_cover)?`<img src="${gymImgUrl('cover')}" alt="" style="width:100%;height:90px;object-fit:cover;border-radius:10px;display:block;margin-bottom:8px">`:''}
+${(ME.gym&&ME.gym.has_cover)?`<img src="${gymImgUrl('cover')}" alt="" style="width:100%;height:auto;border-radius:10px;display:block;margin-bottom:8px">`:''}
 <input id="upcover" type="file" accept="image/*">
 <p class="mut">${L('Pick a photo from the gallery or take one with the camera. The app shrinks it before saving.','Gallery se photo chunein ya camera se khinchein. App khud chhoti kar deta hai.')}</p></div>
 <div class="card"><h3>${L('Change your password','Apna password badlein')}</h3><p class="mut">${L('You log in with this email and password. Nobody at SPX can see your password.','Aap isi email aur password se login karte hain. SPX me koi aapka password nahi dekh sakta.')}</p>
