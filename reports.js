@@ -6,28 +6,28 @@ const T=v=>v?new Date(new Date(v).getTime()+19800000).toISOString().slice(0,16).
 const R2=p=>p==null?'':(p/100).toFixed(2);
 const OWNER_ONLY=new Set(['revenue','automation','cancelled']);
 export const TYPES={
-  attendance:{title:'Attendance',cols:['Date','Member code','Name','Check-in (IST)','Check-out (IST)','Minutes','Source'],
+  attendance:{title:'Haziri',cols:['Tareekh','Member number','Naam','Aane ka samay (IST)','Jaane ka samay (IST)','Minute','Kahan se'],
     sql:`select a.visit_date,m.member_code,m.full_name,a.check_in_at,a.check_out_at,a.seconds_inside,a.source from attendance a join members m on m.id=a.member_id where a.visit_date between $1 and $2 order by a.visit_date,a.check_in_at`,
-    map:r=>[D(r.visit_date),r.member_code,r.full_name,T(r.check_in_at),r.check_out_at?T(r.check_out_at):'No check-out',r.seconds_inside!=null?Math.round(r.seconds_inside/60):'',r.source]},
-  revenue:{title:'Revenue (paid only)',cols:['Period','Payments','Cash (INR)','UPI (INR)','Online (INR)','Total (INR)'],
+    map:r=>[D(r.visit_date),r.member_code,r.full_name,T(r.check_in_at),r.check_out_at?T(r.check_out_at):'Check-out nahi',r.seconds_inside!=null?Math.round(r.seconds_inside/60):'',r.source]},
+  revenue:{title:'Kamai (sirf chuka hua)',cols:['Dauran','Payment','Cash (INR)','UPI (INR)','Online (INR)','Total (INR)'],
     sql:`select to_char((paid_at at time zone 'Asia/Kolkata')::date,$3) period,count(*)::int n,sum(amount_paise) filter (where method='cash')::int cash,sum(amount_paise) filter (where method='upi_manual')::int upi,sum(amount_paise) filter (where method='razorpay')::int online,sum(amount_paise)::int total from payments where status='paid' and (paid_at at time zone 'Asia/Kolkata')::date between $1 and $2 group by 1 order by 1`,
     map:r=>[r.period,r.n,R2(r.cash||0),R2(r.upi||0),R2(r.online||0),R2(r.total)]},
-  outstanding:{title:'Outstanding payments',cols:['Member code','Name','WhatsApp','Amount (INR)','Since'],
+  outstanding:{title:'Baaki payment',cols:['Member number','Naam','WhatsApp','Kitna (INR)','Kab se'],
     sql:`select m.member_code,m.full_name,m.whatsapp_number,p.amount_paise,p.created_at from payments p join members m on m.id=p.member_id where p.status='pending' and m.deleted_at is null order by p.created_at`,
     map:r=>[r.member_code,r.full_name,r.whatsapp_number,R2(r.amount_paise),D(r.created_at)],noRange:true},
-  new_members:{title:'New members',cols:['Joined','Member code','Name','WhatsApp','Plan'],
+  new_members:{title:'Naye member',cols:['Jude','Member number','Naam','WhatsApp','Plan'],
     sql:`select m.joined_on,m.member_code,m.full_name,m.whatsapp_number,(select p.name from memberships x join membership_plans p on p.id=x.plan_id where x.member_id=m.id order by x.start_date desc limit 1) plan from members m where m.deleted_at is null and m.joined_on between $1 and $2 order by m.joined_on`,
     map:r=>[D(r.joined_on),r.member_code,r.full_name,r.whatsapp_number,r.plan||'']},
-  cancelled:{title:'Cancelled members',cols:['Cancelled on (IST)','Member code','Name'],
+  cancelled:{title:'Radd member',cols:['Radd hua (IST)','Member number','Naam'],
     sql:`select a.created_at,m.member_code,m.full_name from audit_logs a join members m on m.id::text=a.row_id where a.table_name='members' and a.after->>'status'='cancelled' and (a.created_at at time zone 'Asia/Kolkata')::date between $1 and $2 order by a.created_at`,
     map:r=>[T(r.created_at),r.member_code,r.full_name]},
-  retention:{title:'Retention: active members not seen for 14+ days',cols:['Member code','Name','WhatsApp','Last visit'],
+  retention:{title:'Gayab member: 14+ din se nahi aaye',cols:['Member number','Naam','WhatsApp','Aakhri aana'],
     sql:`select m.member_code,m.full_name,m.whatsapp_number,(select max(visit_date) from attendance a where a.member_id=m.id) last_visit from members m where m.deleted_at is null and m.status='active' and m.joined_on<=${IST}-14 and not exists(select 1 from attendance a where a.member_id=m.id and a.visit_date>${IST}-14) order by last_visit nulls first`,
-    map:r=>[r.member_code,r.full_name,r.whatsapp_number,r.last_visit?D(r.last_visit):'Never'],noRange:true},
-  expiry:{title:'Memberships ending',cols:['Ends on','Member code','Name','WhatsApp','Plan'],
+    map:r=>[r.member_code,r.full_name,r.whatsapp_number,r.last_visit?D(r.last_visit):'Kabhi nahi'],noRange:true},
+  expiry:{title:'Khatam hone wali membership',cols:['Khatam (date)','Member number','Naam','WhatsApp','Plan'],
     sql:`select x.end_date,m.member_code,m.full_name,m.whatsapp_number,p.name plan from memberships x join members m on m.id=x.member_id join membership_plans p on p.id=x.plan_id where m.deleted_at is null and x.status='active' and x.end_date between $1 and $2 order by x.end_date`,
     map:r=>[D(r.end_date),r.member_code,r.full_name,r.whatsapp_number,r.plan],future:true},
-  automation:{title:'AI automation (messages are test mode, not sent)',cols:['When (IST)','Workflow','Member','Status'],
+  automation:{title:'AI kaam (message test mode me, bheje nahi gaye)',cols:['Kab (IST)','Kaam','Member','Status'],
     sql:`select o.created_at,o.workflow_code,m.full_name,o.status from outbox o left join members m on m.id=o.member_id where (o.created_at at time zone 'Asia/Kolkata')::date between $1 and $2 order by o.created_at`,
     map:r=>[T(r.created_at),r.workflow_code||'',r.full_name||'',r.status]},
 };
@@ -73,7 +73,7 @@ export function register(c){
     return {tx:async tx=>{
       const args=def.noRange?[]:grp?[from,to,grp]:[from,to];
       const rows=(await tx.query(def.sql,args)).rows.map(def.map);
-      const gym=(await tx.query(`select name from gyms limit 1`)).rows[0]; const sub=`${gym?gym.name:'Gym'} | ${def.noRange?'as of '+today:from+' to '+to} | generated ${today}`;
+      const gym=(await tx.query(`select name from gyms limit 1`)).rows[0]; const sub=`${gym?gym.name:'Gym'} | ${def.noRange?'abhi tak '+today:from+' se '+to} | banaya ${today}`;
       return {title:def.title,from,to,columns:def.cols,rows,sub,type:params.type,fmt};
     },after:()=>{}};
   });
