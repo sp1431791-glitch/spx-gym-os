@@ -111,8 +111,8 @@ function importSheet(){ const md=document.createElement('div'); md.className='mo
   try{ const r=await api('POST','/members/import/preview',{text:md.querySelector('#imt').value});
    const good=r.rows.filter(x=>!x.error), bad=r.rows.filter(x=>x.error);
    md.querySelector('#imp2').innerHTML='<div class="card" style="margin-top:10px"><b>'+good.length+' ready to add</b>'+(bad.length?', '+bad.length+' need fixing':'')+'</div>'+
-    r.rows.map(x=>'<div class="card" style="margin-top:6px'+(x.error?';border-color:var(--bad)':'')+'"><div><b>'+esc(x.name||'(no name)')+'</b><div class="mut">'+esc(x.phone||'no number')+' · '+esc(x.plan_name||'no plan')+' · '+esc(x.start_date)+' · '+inr(x.fee_paise||0)+' · '+esc(x.payment_status)+'</div>'+(x.error?'<div class="err">'+esc(x.error)+'</div>':'')+'</div></div>').join('')+
-    (good.length?'<div class="stick"><button id="imgo" style="width:100%">Add '+good.length+(good.length===1?' member':' members')+'</button></div>':'');
+    (good.length?'<div style="margin:10px 0"><button id="imgo" style="width:100%">Add '+good.length+(good.length===1?' member':' members')+'</button></div>':'')+
+    r.rows.map(x=>'<div class="card" style="margin-top:6px'+(x.error?';border-color:var(--bad)':'')+'"><div><b>'+esc(x.name||'(no name)')+'</b><div class="mut">'+esc(x.phone||'no number')+' · '+esc(x.plan_name||'no plan')+' · '+esc(x.start_date)+' · '+inr(x.fee_paise||0)+' · '+esc(x.payment_status)+'</div>'+(x.error?'<div class="err">'+esc(x.error)+'</div>':'')+'</div></div>').join('');
    const go=md.querySelector('#imgo'); if(go) go.onclick=async()=>{ go.disabled=true;
     try{ const res=await api('POST','/members/import',{rows:good,confirm:true}); md.remove();
      toast(res.created.length+' members added'+(res.failed.length?', '+res.failed.length+' skipped':''));
