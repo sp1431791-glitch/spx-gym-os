@@ -426,7 +426,7 @@ R('POST','/api/voice/confirm',{roles:['owner','staff']},async({u,b})=>{
   if(t.action==='set_fee'){ if(u.role!=='owner') throw new HttpErr(403,'Only the owner can change the monthly fee');
     return {tx:async tx=>{ const old=(await tx.query(`select custom_monthly_fee_paise f from members where id=$1 and deleted_at is null`,[t.member])).rows[0]; if(!old) throw new HttpErr(404,'Member not found'); await tx.query(`update members set custom_monthly_fee_paise=$2 where id=$1`,[t.member,t.paise]); return {ok:true,done:'fee',name:t.name,old:old.f,_old:old.f}; },
       after:async d=>{ await audit(u.gym_id,u.id,u.role,'MEMBER_FEE_CHANGED','members',t.member,{old_fee_paise:d._old,new_fee_paise:t.paise,changed_by:u.full_name,via:'voice, confirmed'}); delete d._old; }}; }
-  return {tx:async tx=>{ const r=await tx.query(`update members set status='paused' where id=$1 and deleted_at is null and status='active'`,[t.member]); if(!r.affectedRows) throw new HttpErr(409,'Only an active member can be paused'); await tx.query(`update memberships set status='paused' where member_id=$1 and status='active'`,[t.member]); return {ok:true,done:'paused',name:t.name}; },
+  return {tx:async tx=>{ const r=await tx.query(`update members set status='paused' where id=$1 and deleted_at is null and status='active'`,[t.member]); if(!(r.rowCount??r.affectedRows)) throw new HttpErr(409,'Only an active member can be paused'); await tx.query(`update memberships set status='paused' where member_id=$1 and status='active'`,[t.member]); return {ok:true,done:'paused',name:t.name}; },
     after:()=>audit(u.gym_id,u.id,u.role,'VOICE_PAUSE_CONFIRMED','members',t.member)};
 });
 R('POST','/api/voice/cancel',{roles:['owner','staff']},async({b})=>{ voiceTokens.delete(String(b.token||'')); return {data:{ok:true}}; });
@@ -556,12 +556,12 @@ R('PATCH','/api/members/:id',{roles:['owner','staff']},async({u,params,b})=>{
   if('trainer_staff_id' in b) add('trainer_staff_id',b.trainer_staff_id||null);
   let feeChange=null; if('custom_monthly_fee' in b){ if(u.role!=='owner') throw new HttpErr(403,'Only the owner can change the monthly fee'); feeChange=parseFee(b.custom_monthly_fee); add('custom_monthly_fee_paise',feeChange); }
   need(set.length,'Nothing to change');
-  return {tx:async tx=>{ let oldFee=null; if('custom_monthly_fee' in b){ oldFee=(await tx.query(`select custom_monthly_fee_paise f from members where id=$1`,[params.id])).rows[0]?.f??null; } try{ const r=await tx.query(`update members set ${set.join(',')} where id=$1 and deleted_at is null`,p); if(!r.affectedRows) throw new HttpErr(404,'Member not found'); }catch(e){ if(/unique/.test(e.message)) throw new HttpErr(409,'A member with this WhatsApp number already exists in your gym'); throw e; } return {ok:true,fee_changed:feeChange!==oldFee&&('custom_monthly_fee' in b),_old:oldFee,_new:feeChange}; },
+  return {tx:async tx=>{ let oldFee=null; if('custom_monthly_fee' in b){ oldFee=(await tx.query(`select custom_monthly_fee_paise f from members where id=$1`,[params.id])).rows[0]?.f??null; } try{ const r=await tx.query(`update members set ${set.join(',')} where id=$1 and deleted_at is null`,p); if(!(r.rowCount??r.affectedRows)) throw new HttpErr(404,'Member not found'); }catch(e){ if(/unique/.test(e.message)) throw new HttpErr(409,'A member with this WhatsApp number already exists in your gym'); throw e; } return {ok:true,fee_changed:feeChange!==oldFee&&('custom_monthly_fee' in b),_old:oldFee,_new:feeChange}; },
     after:async d=>{ if(d.fee_changed) await audit(u.gym_id,u.id,u.role,'MEMBER_FEE_CHANGED','members',params.id,{old_fee_paise:d._old,new_fee_paise:d._new,changed_by:u.full_name}); delete d._old; delete d._new; }};
 });
 R('DELETE','/api/members/:id',{roles:['owner']},async({params,b})=>{
   need(b.confirm===true,'Deleting needs confirmation'); // owner-only; soft delete
-  return {tx:async tx=>{ const r=await tx.query(`update members set deleted_at=now() where id=$1 and deleted_at is null`,[params.id]); if(!r.affectedRows) throw new HttpErr(404,'Member not found'); return {ok:true}; }};
+  return {tx:async tx=>{ const r=await tx.query(`update members set deleted_at=now() where id=$1 and deleted_at is null`,[params.id]); if(!(r.rowCount??r.affectedRows)) throw new HttpErr(404,'Member not found'); return {ok:true}; }};
 });
 R('POST','/api/members/:id/renew',{roles:['owner','staff']},async({u,params,b})=>{
   need(b.plan_id,'Choose a plan'); const pay=b.payment_status||'pending'; need(['paid','pending'].includes(pay),'Payment status must be paid or pending');
@@ -582,13 +582,13 @@ R('POST','/api/members/:id/renew',{roles:['owner','staff']},async({u,params,b})=
   }};
 });
 R('POST','/api/members/:id/pause',{roles:['owner','staff']},async({params,b})=>{ need(b.confirm===true,'Pausing needs confirmation'); return {tx:async tx=>{
-  const r=await tx.query(`update members set status='paused' where id=$1 and deleted_at is null and status='active'`,[params.id]); if(!r.affectedRows) throw new HttpErr(409,'Only an active member can be paused');
+  const r=await tx.query(`update members set status='paused' where id=$1 and deleted_at is null and status='active'`,[params.id]); if(!(r.rowCount??r.affectedRows)) throw new HttpErr(409,'Only an active member can be paused');
   await tx.query(`update memberships set status='paused' where member_id=$1 and status='active'`,[params.id]); return {ok:true}; }}; });
 R('POST','/api/members/:id/resume',{roles:['owner','staff']},async({params})=>({tx:async tx=>{
-  const r=await tx.query(`update members set status='active' where id=$1 and status='paused'`,[params.id]); if(!r.affectedRows) throw new HttpErr(409,'Member is not paused');
+  const r=await tx.query(`update members set status='active' where id=$1 and status='paused'`,[params.id]); if(!(r.rowCount??r.affectedRows)) throw new HttpErr(409,'Member is not paused');
   await tx.query(`update memberships set status='active' where member_id=$1 and status='paused'`,[params.id]); return {ok:true}; }}));
 R('POST','/api/members/:id/cancel',{roles:['owner']},async({params,b})=>{ need(b.confirm===true,'Cancelling needs the owner to confirm'); return {tx:async tx=>{
-  const r=await tx.query(`update members set status='cancelled' where id=$1 and deleted_at is null and status<>'cancelled'`,[params.id]); if(!r.affectedRows) throw new HttpErr(409,'Member is already cancelled or not found');
+  const r=await tx.query(`update members set status='cancelled' where id=$1 and deleted_at is null and status<>'cancelled'`,[params.id]); if(!(r.rowCount??r.affectedRows)) throw new HttpErr(409,'Member is already cancelled or not found');
   await tx.query(`update memberships set status='cancelled', cancel_approval='approved' where member_id=$1 and status in ('active','paused','pending')`,[params.id]); return {ok:true}; }}; });
 R('POST','/api/members/:id/photo',{roles:['owner','staff'],raw:true},async({u,params,raw,req})=>{
   const ct=req.headers['content-type']||''; need(/^image\/(jpeg|png|webp)$/.test(ct),'Photo must be JPEG, PNG or WebP'); need(raw.length>0&&raw.length<=2e6,'Photo must be under 2 MB');
@@ -640,7 +640,7 @@ async function recordVisit(g,m,source,whenIso,kind,evid){
   // one transaction: event + visit (toggle in/out). Events are raw and append-only.
   return db.transaction(async tx=>{
     const ins=await tx.query(`insert into attendance_events (gym_id,member_id,source,kind,occurred_at,device_event_id) values ($1,$2,$3,$4,$5,$6) on conflict do nothing`,[g,m,source,kind==='out'?(source==='manual'?'manual_out':'exit'):(source==='manual'?'manual_in':'scan'),whenIso,evid||null]);
-    if(evid&&!ins.affectedRows) return {duplicate:true};
+    if(evid&&!(ins.rowCount??ins.affectedRows)) return {duplicate:true};
     const day=iso(IST(new Date(whenIso)));
     const {rows:[open]}=await tx.query(`select id,check_in_at from attendance where member_id=$1 and visit_date=$2 and check_in_at is not null and check_out_at is null order by check_in_at desc limit 1`,[m,day]);
     if(kind==='out'||(kind==='toggle'&&open)){
@@ -712,7 +712,7 @@ R('POST','/api/attendance/manual',{roles:['owner','staff']},async({u,b})=>{ need
   const r=await recordVisit(u.gym_id,m.id,'manual',new Date().toISOString(),b.direction==='in'?'in':'out',null); await audit(u.gym_id,u.id,u.role,'MANUAL_'+b.direction.toUpperCase(),'attendance',r.id,r); return {data:r}; });
 R('GET','/api/attendance',{roles:['owner','staff']},async({q})=>{ const day=/^\d{4}-\d\d-\d\d$/.test(q.date||'')?q.date:todayIST(); return {tx:async tx=>({date:day,rows:(await tx.query(`select a.id,a.visit_date,a.check_in_at,a.check_out_at,a.seconds_inside,a.source,a.verified,a.correction_reason,(case when a.check_out_at is not null then 'closed' when a.visit_date=(now() at time zone 'Asia/Kolkata')::date then 'inside' else 'no_checkout' end) as open_status,m.full_name,m.member_code from attendance a join members m on m.id=a.member_id where a.visit_date=$1 order by a.check_in_at desc`,[day])).rows})}; });
 R('POST','/api/attendance/:id/correct',{roles:['owner']},async({u,params,b})=>{ need((b.reason||'').trim().length>=3,'Write a reason for the correction'); const i=Date.parse(b.check_in_at), o=b.check_out_at?Date.parse(b.check_out_at):null; need(!isNaN(i),'Check-in time is not valid'); if(o!=null) need(!isNaN(o)&&o>=i,'Check-out must be after check-in');
-  return {tx:async tx=>{ if(o!=null){ const gm=(await tx.query(`select min_dwell_seconds d from gyms where id=$1`,[u.gym_id])).rows[0]; const min=gm&&gm.d?gm.d:300; if((o-i)/1000<min) throw new HttpErr(400,`A visit must be at least ${Math.round(min/60)} minutes. Make check-out later, or leave it empty.`); } const r=await tx.query(`update attendance set check_in_at=$2,check_out_at=$3,corrected_by=$4,correction_reason=$5 where id=$1`,[params.id,new Date(i).toISOString(),o!=null?new Date(o).toISOString():null,u.id,b.reason.trim()]); if(!r.affectedRows) throw new HttpErr(404,'Visit not found'); return {ok:true}; }}; });
+  return {tx:async tx=>{ if(o!=null){ const gm=(await tx.query(`select min_dwell_seconds d from gyms where id=$1`,[u.gym_id])).rows[0]; const min=gm&&gm.d?gm.d:300; if((o-i)/1000<min) throw new HttpErr(400,`A visit must be at least ${Math.round(min/60)} minutes. Make check-out later, or leave it empty.`); } const r=await tx.query(`update attendance set check_in_at=$2,check_out_at=$3,corrected_by=$4,correction_reason=$5 where id=$1`,[params.id,new Date(i).toISOString(),o!=null?new Date(o).toISOString():null,u.id,b.reason.trim()]); if(!(r.rowCount??r.affectedRows)) throw new HttpErr(404,'Visit not found'); return {ok:true}; }}; });
 
 registerFees({R,db,HttpErr,need,audit,todayIST,asMember,rateLimit});
 
