@@ -620,18 +620,16 @@ R('GET','/api/gym/brand',{public:true},async({q})=>{
   if(!g) throw new HttpErr(404,'Not found');
   return {data:g};
 });
-R('GET','/api/gym/image',{roles:['owner','staff','member','admin']},async({q})=>{
+R('GET','/api/gym/image',{public:true},async({q})=>{
   const kind=q.kind==='cover'?'cover':'logo';
   const id=String(q.gym||'');
   if(!/^[0-9a-f-]{36}$/i.test(id)) throw new HttpErr(404,'No image');
-  return {tx:async tx=>{
-    const r=(await tx.query(`select ${kind}_data as d,${kind}_mime as m from gyms where id=$1`,[id])).rows[0];
-    if(!r||!r.d) throw new HttpErr(404,'No image');
-    const ext=r.m==='image/png'?'png':r.m==='image/webp'?'webp':'jpg';
-    const full=path.join(DATA_DIR,'gymimg',id+'-'+kind+'.'+ext);
-    fs.mkdirSync(path.dirname(full),{recursive:true}); fs.writeFileSync(full,r.d);
-    return {photo:full};
-  }};
+  const r=(await db.query(`select ${kind}_data as d,${kind}_mime as m from gyms where id=$1 and deleted_at is null`,[id])).rows[0];
+  if(!r||!r.d) throw new HttpErr(404,'No image');
+  const ext=r.m==='image/png'?'png':r.m==='image/webp'?'webp':'jpg';
+  const full=path.join(DATA_DIR,'gymimg',id+'-'+kind+'.'+ext);
+  fs.mkdirSync(path.dirname(full),{recursive:true}); fs.writeFileSync(full,r.d);
+  return {data:{photo:full}};
 });
 R('GET','/api/members/:id/photo',{roles:['owner','staff']},async({params})=>({tx:async tx=>{
   const r=(await tx.query(`select photo_path from members where id=$1`,[params.id])).rows[0]; if(!r||!r.photo_path) throw new HttpErr(404,'No photo'); return {photo:path.join(DATA_DIR,'photos',r.photo_path)}; }}));
