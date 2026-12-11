@@ -611,7 +611,7 @@ R('POST','/api/gym/image',{roles:['owner','staff']},async({u,body})=>{
   const kind=body.kind==='cover'?'cover':'logo';
   return {tx:async tx=>await saveGymImage(tx,u.gym_id,kind,body.data)};
 });
-R('GET','/api/gym/image',{public:true},async({q})=>{
+R('GET','/api/gym/image',{roles:['owner','staff','member','admin']},async({q})=>{
   const kind=q.kind==='cover'?'cover':'logo';
   const id=String(q.gym||'');
   if(!/^[0-9a-f-]{36}$/i.test(id)) throw new HttpErr(404,'No image');
