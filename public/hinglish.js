@@ -95,6 +95,8 @@ Object.assign(P,{
  'You do not have permission for this':'Aapke paas iski anumati nahi hai',
  'Bad base32':'Code galat hai',
  'Resume':'Chalu karein',
+ 'Pending amount filled in. You can change it.':'Baaki rakam bhar di hai. Aap badal sakte hain.',
+ 'Custom monthly fee filled in. You can change it.':'Aapki apni monthly fee bhar di hai. Aap badal sakte hain.',
  'scanned again within 60 seconds, ignored':'Ek minute ke andar dobara scan hua, ignore kiya',
  'already checked in':'Pehle se check-in hai',
  'no open visit':'Koi khula check-in nahi hai',
