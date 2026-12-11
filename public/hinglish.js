@@ -93,7 +93,8 @@ Object.assign(P,{
  'Something went wrong. Please try again.':'Kuch galat ho gaya. Dobara koshish karein.',
  'Wrong backup key or damaged file':'Backup key galat hai ya file kharab hai',
  'You do not have permission for this':'Aapke paas iski anumati nahi hai',
- 'Bad base32':'Code galat hai'
+ 'Bad base32':'Code galat hai',
+ 'Plan price filled in. You can change it.':'Plan ki keemat bhar di hai. Aap badal sakte hain.'
 });
 RX.unshift([/^Read as: (.+)$/,'Aise padha: $1'],[/^Renewed until (.+)$/,'$1 tak renew ho gaya'],[/^Saved as version (.+)$/,'Version $1 ke roop me save hua'],[/^Saved\. Receipt (.+)$/,'Save ho gaya. Raseed $1'],[/^Sent to (.+)$/,'$1 ko bhej diya'],[/^Member saved, photo failed: (.+)$/,'Member save ho gaya, photo nahi lagi: $1'],[/^Invoice (.+)$/,'Invoice $1'],[/^Pin set \(lagbhag /,'Pin set (lagbhag ']);
 let busy=false;
