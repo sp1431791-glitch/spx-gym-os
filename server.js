@@ -348,7 +348,8 @@ R('POST','/api/members',{roles:['owner','staff']},async({u,b})=>{
     catch(e){ if(/members_gym_id_whatsapp_number_key|unique/.test(e.message)) throw new HttpErr(409,'A member with this WhatsApp number already exists in your gym'); throw e; }
     const ms=(await tx.query(`insert into memberships (gym_id,member_id,plan_id,start_date,end_date,fee_paise,status) values ($1,$2,$3,$4,$5,$6,'active') returning id`,[u.gym_id,m.id,plan.id,start,end,fee])).rows[0];
     await tx.query(`select set_config('app.manual_entry','on',true)`);
-    if(fee>0) await tx.query(`insert into payments (gym_id,member_id,membership_id,amount_paise,method,status,paid_at,created_by) values ($1,$2,$3,$4,$5,$6,$7,$8)`,[u.gym_id,m.id,ms.id,fee,status==='paid'?(b.payment_method||'cash'):'cash',status,status==='paid'?new Date().toISOString():null,u.id]);
+    if(fee>0){ const rc=status==='paid'?await nextReceipt(tx,u.gym_id):null;
+      await tx.query(`insert into payments (gym_id,member_id,membership_id,amount_paise,method,status,paid_at,receipt_no,created_by) values ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,[u.gym_id,m.id,ms.id,fee,status==='paid'?(b.payment_method||'cash'):'cash',status,status==='paid'?new Date().toISOString():null,rc,u.id]); }
     return {id:m.id,member_code:m.member_code,_fee:newCustom};
   }, after:async d=>{ if(d._fee!=null) await audit(u.gym_id,u.id,u.role,'MEMBER_FEE_CHANGED','members',d.id,{old_fee_paise:null,new_fee_paise:d._fee,changed_by:u.full_name}); delete d._fee; }};
 });
@@ -389,7 +390,8 @@ R('POST','/api/members/:id/renew',{roles:['owner','staff']},async({u,params,b})=
     const ms=(await tx.query(`insert into memberships (gym_id,member_id,plan_id,start_date,end_date,fee_paise,status) values ($1,$2,$3,$4,$5,$6,'active') returning id`,[u.gym_id,m.id,plan.id,start,end,fee])).rows[0];
     await tx.query(`update members set status='active' where id=$1`,[m.id]);
     await tx.query(`select set_config('app.manual_entry','on',true)`);
-    if(fee>0) await tx.query(`insert into payments (gym_id,member_id,membership_id,amount_paise,method,status,paid_at,created_by) values ($1,$2,$3,$4,$5,$6,$7,$8)`,[u.gym_id,m.id,ms.id,fee,'cash',pay,pay==='paid'?new Date().toISOString():null,u.id]);
+    if(fee>0){ const rc=pay==='paid'?await nextReceipt(tx,u.gym_id):null;
+      await tx.query(`insert into payments (gym_id,member_id,membership_id,amount_paise,method,status,paid_at,receipt_no,created_by) values ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,[u.gym_id,m.id,ms.id,fee,'cash',pay,pay==='paid'?new Date().toISOString():null,rc,u.id]); }
     return {ok:true,start,end};
   }};
 });
