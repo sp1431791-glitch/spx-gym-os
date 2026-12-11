@@ -697,9 +697,12 @@ R('POST','/api/members/:id/demo-link',{roles:['owner']},async({u,params})=>{
   const {rows:[m]}=await db.query(`select id,user_id,full_name from members where id=$1 and gym_id=$2 and deleted_at is null`,[params.id,u.gym_id]);
   if(!m) throw new HttpErr(404,'Member not found');
   need(m.user_id,'Is member ka app login abhi nahi bana. Pehle "Member app login banayein" dabayein.');
+  // Short life and one at a time: a preview signs in as the member with no password, so the previous
+  // preview for this member is switched off the moment a new one is made, and it dies within the hour.
+  await db.query(`update demo_links set revoked_at=now() where gym_id=$1 and user_id=$2 and role='member' and label='owner preview' and revoked_at is null`,[u.gym_id,m.user_id]);
   const token=crypto.randomBytes(32).toString('base64').replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
-  await db.query(`insert into demo_links(token,gym_id,user_id,role,label,expires_at) values($1,$2,$3,'member','owner preview', now() + interval '7 days')`,[token,u.gym_id,m.user_id]);
-  return {data:{url:'/demo/'+token,expires_in_days:7,member:m.full_name}};
+  await db.query(`insert into demo_links(token,gym_id,user_id,role,label,expires_at) values($1,$2,$3,'member','owner preview', now() + interval '60 minutes')`,[token,u.gym_id,m.user_id]);
+  return {data:{url:'/demo/'+token,expires_in_minutes:60,member:m.full_name}};
 });
 R('POST','/api/members/:id/login',{roles:['owner']},async({u,params,b})=>{
   need((b.password||'').length>=8,'Password must be at least 8 characters');
