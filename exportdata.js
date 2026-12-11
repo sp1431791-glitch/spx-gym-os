@@ -16,10 +16,10 @@ export async function buildExport(db, gymId){
     const r = await db.query(`select * from ${t} where gym_id=$1`,[gymId]);
     tables[t] = r.rows;
   }
-  const userIds = (tables.users||[]).map(u=>u.id);
-  let authUsers = [];
-  if(userIds.length) authUsers = (await db.query(`select id,email,password_hash from auth.users where id = any($1::uuid[])`,[userIds])).rows;
-  return { format:'spx-gym-backup', version:1, exported_at:new Date().toISOString(), gym, tables, auth_users:authUsers, skipped_tables:skipped };
+  const strip=rows=>rows.map(r=>{ const o={}; for(const [k,v] of Object.entries(r)){ if(Buffer.isBuffer(v)) continue; if(/password_hash|password$/i.test(k)) continue; o[k]=v; } return o; });
+  const cleanGym=strip([gym])[0];
+  for(const t of Object.keys(tables)) tables[t]=strip(tables[t]);
+  return { format:'spx-gym-backup', version:2, exported_at:new Date().toISOString(), gym:cleanGym, tables, skipped_tables:skipped };
 }
 
 export function fileName(gym){
