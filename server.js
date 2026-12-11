@@ -732,6 +732,24 @@ const server=http.createServer(async(req,res)=>{
   try{
     if(!url.pathname.startsWith('/api/')){
       const LI=/^\/i\/([a-z0-9]+)$/.exec(url.pathname); if(LI){ const h=await landingFor(db,LI[1]); if(!h){ res.writeHead(404,{'content-type':'text/plain'}); return res.end('This link is not valid.'); } res.writeHead(200,{'content-type':'text/html; charset=utf-8','cache-control':'no-store'}); return res.end(h); }
+      // Demo link: /demo/<token> signs the visitor in to a demo gym and drops them on that gym's app.
+      // The token is random, it expires on its own, and it can be switched off. No password is ever shared.
+      const DL=/^\/demo\/([A-Za-z0-9_-]{20,80})\/?$/.exec(url.pathname);
+      if(DL){
+        const page=(code,title,msg)=>{ res.writeHead(code,{'content-type':'text/html; charset=utf-8','cache-control':'no-store','x-robots-tag':'noindex'});
+          return res.end('<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+title+'</title></head><body style="margin:0;min-height:100vh;display:grid;place-items:center;background:#0A0A0B;color:#F2F3F5;font:16px/1.5 Inter,system-ui,sans-serif;padding:24px"><div style="max-width:420px"><h1 style="font-size:22px;margin:0 0 10px">'+title+'</h1><p style="color:#A7ACB3;margin:0">'+msg+'</p></div></body></html>'); };
+        try{ rateLimit('demo:'+ip,30,60e3); }catch{ return page(429,'Too many attempts','Wait a minute, then open the link again.'); }
+        const {rows:[d]}=await db.query(`select token,user_id,role,expires_at,revoked_at from demo_links where token=$1`,[DL[1]]);
+        if(!d) return page(404,'This demo link is not valid','Ask for a fresh demo link.');
+        if(d.revoked_at) return page(410,'This demo link was switched off','Ask for a fresh demo link.');
+        const left=Math.floor((new Date(d.expires_at).getTime()-Date.now())/1000);
+        if(left<60) return page(410,'This demo link has expired','Ask for a fresh demo link.');
+        await db.query(`update demo_links set uses=uses+1,last_used_at=now() where token=$1`,[d.token]);
+        const ttl=Math.min(left,7*86400);
+        res.writeHead(302,{location:'/'+(d.role==='member'?'member':'owner')+'/','cache-control':'no-store','x-robots-tag':'noindex',
+          'set-cookie':`spx=${encodeURIComponent(sign(d.user_id+':'+(Date.now()+ttl*1000)))}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${ttl}${https?'; Secure':''}`});
+        return res.end();
+      }
       const ADMIN_PATH='/ops-9c4d7b1e6a2f';
       const AP=/^\/(member|owner)$/.exec(url.pathname); if(AP){ res.writeHead(302,{location:'/'+AP[1]+'/'}); return res.end(); }
       if(url.pathname===ADMIN_PATH){ res.writeHead(302,{location:ADMIN_PATH+'/'}); return res.end(); }
