@@ -211,9 +211,9 @@ for (const l of memberLogins) {
   push(`update members set user_id=${q(l.id)} where id=${q(l.member.id)};`);
 }
 
-const notice = ['New batch timings', 'Morning batch is 6:00 to 9:00 and evening 6:00 to 9:30. On Sunday the floor stays open till 12 only.'];
+const notice = ['Naya batch time', 'Subah 6:00 se 9:00, shaam 6:00 se 9:30. Ravivaar ko floor sirf 12 baje tak khula rehta hai.'];
 const msgRows = members.map(m => `(${q(GYM)},${q(m.id)},${q(notice[0])},${q(notice[1])},${OWNER},${q(at(addDays(TODAY, -6), 19, 20))},null)`);
-msgRows.push(`(${q(GYM)},${q(demoMember.id)},'Fee receipt','Your receipt for this month is in the app under Payments. Thank you.',${OWNER},${q(at(addDays(TODAY, -2), 11, 5))},${q(at(addDays(TODAY, -2), 11, 40))})`);
+msgRows.push(`(${q(GYM)},${q(demoMember.id)},'Fee receipt','Is mahine ki raseed app ke Raseed tab me hai. Dhanyavaad.',${OWNER},${q(at(addDays(TODAY, -2), 11, 5))},${q(at(addDays(TODAY, -2), 11, 40))})`);
 insertAll('gym_messages', 'gym_id,member_id,title,body,created_by,created_at,read_at', msgRows);
 
 insertAll('member_consents', 'gym_id,member_id,kind,granted,policy_version', [

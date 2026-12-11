@@ -605,7 +605,9 @@ async function memberHome(){ shell('home',skel(),'');
   const hlc=$('#hlc'); if(hlc) hlc.onclick=()=>{ localStorage.setItem('hideLocCard','1'); load(); };
   const pb=$('#payupi'); if(pb) pb.onclick=async()=>{ pb.disabled=true; try{ await api('POST','/member/upi-intent',{}); }catch(e){ toast(e.message) } try{ if(du&&du.upi_link) location.href=du.upi_link }catch(e){} setTimeout(render,800) };
   const ci=async tok=>{ try{ const r=await api('POST','/member/checkin',{token:tok});
-    if(r.duplicate){ toast(r.note==='already checked in'?L('You are already checked in today','Aaj aap pehle se andar hain'):L('Scanned again too soon. Try after a minute.','Abhi abhi scan hua hai. 1 minute baad phir try karein.')); return }
+    if(r.duplicate){ const nowIn=!!(document.querySelector('#v')&&/andar hain/.test(document.querySelector('#v').innerText));
+      toast(r.note==='already checked in'?L('You are already checked in today. To check out, scan again.','Aaj aap pehle se andar hain. Bahar nikalne ke liye phir scan karein.')
+        :L('You just checked in. Wait a minute, then scan again to check out.','Abhi check-in hua hai. Check-out ke liye 1 minute baad phir scan karein.')); return }
     window.__lastCheck={dir:r.checked,at:new Date().toISOString()}; $('#cd').value=''; render() }catch(e){ $('#er').textContent=e.message } };
   $('#cg').onclick=()=>ci($('#cd').value.trim());
   // ---- Check-in by camera ----
