@@ -46,7 +46,7 @@ const body = req => new Promise((ok,no)=>{ const c=[]; let n=0; req.on('data',d=
 class HttpErr extends Error{ constructor(code,msg){super(msg); this.code=code;} }
 const dashCache=new Map();
 const checkLen=(v,d=0,key='')=>{ if(d>6) throw new HttpErr(400,'Input is too deeply nested');
-  if(typeof v==='string'){ const max=(d===1&&key==='text')?60000:2000; if(v.length>max) throw new HttpErr(400,'Text is too long (limit '+max+' characters)'); }
+  if(typeof v==='string'){ const max=(d===1&&key==='data')?1200000:(d===1&&key==='text')?60000:2000; if(v.length>max) throw new HttpErr(400,'Text is too long (limit '+max+' characters)'); }
   else if(Array.isArray(v)){ if(v.length>500) throw new HttpErr(400,'Too many items'); v.forEach(x=>checkLen(x,d+1)); }
   else if(v&&typeof v==='object') Object.entries(v).forEach(([k,x])=>checkLen(x,d+1,k)); };
 const need=(c,m)=>{ if(!c) throw new HttpErr(400,m); };
