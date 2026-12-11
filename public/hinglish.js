@@ -45,6 +45,20 @@ const P={
 };
 const RX=[[/^Hello, (.+)$/,'Namaste, $1'],[/^Monthly until (.+)$/,'Monthly $1 tak'],[/^Trial ends (.+)$/,'Trial $1 ko khatam'],[/^Renews (.+)$/,'Renew: $1'],[/^Fee: (.+) \(plan price\)$/,'Fee: $1 (plan ki keemat)'],[/^Fee: (.+) \(custom\)$/,'Fee: $1 (apni fee)'],[/^until (.+)$/,'$1 tak'],[/^Edit (.+)$/,'Badlein: $1'],[/^Queued (\d+), duplicates (\d+), failed (\d+)$/,'Line me $1, duplicate $2, fail $3'],[/^Step (\d+) of (\d+): your gym$/,'Step $1 of $2: aapka gym'],[/^Step (\d+) of (\d+): (.+)$/,'Step $1 of $2: $3'],[/^Agent: running$/,'Agent: chal raha hai'],[/^Agent: paused$/,'Agent: ruka hua'],[/^Automation: ready \(mock delivery only\)$/,'Automation: taiyaar (sirf test delivery)'],[/^Voice: ready \(test mode, nothing is sent\)$/,'Awaaz: taiyaar (test mode, kuch bheja nahi jaata)'],[/^WhatsApp: not configured \(credentials to be added by the gym owner\)$/,'WhatsApp: set nahi (keys gym malik baad me jodenge)']];
 function tr(s){ const k=s.trim(); if(!k) return null; if(P[k]!==undefined) return s.replace(k,P[k]); for(const [r,v] of RX) if(r.test(k)) return s.replace(k,k.replace(r,v)); return null; }
+
+// Added: the paste-import sheet, the door QR card, the member login sheet and the member-app
+// reset line were still English in Hinglish mode.
+Object.assign(P,{
+ 'Paste your list':'Apni list paste karein',
+ 'Paste your list (add many members)':'Apni list paste karein (ek saath kai member)',
+ 'One member per line, as you have them: name, mobile number, plan, start date, fee. Any order is fine, and numbers can be written with spaces, +91 or a leading 0. Lines that cannot be read are shown below with the reason, and nothing is added until you tap Add.':'Ek line me ek member: naam, mobile number, plan, start date, fee. Koi bhi order chalega, aur number me space, +91 ya shuru me 0 ho to bhi chalega. Jo line padhi nahi ja sakti, uska reason neeche dikhta hai, aur Add dabane tak kuch judta nahi.',
+ 'Your list':'Aapki list',
+ 'Gym QR for the door':'Gym ke darwaze ka QR',
+ 'This one never changes. Print it and put it near the door: members can scan it any time, even when your phone is not open.':'Ye kabhi nahi badalta. Print karke darwaze ke paas lagayein: member kabhi bhi scan kar sakte hain, aapka phone khula ho ya na ho.',
+ 'Print this QR':'Ye QR print karein',
+ 'Forgot your password? Ask your gym owner to set a new one.':'Password bhool gaye? Gym owner se naya banwaein.'
+});
+RX.unshift([/^The member logs in with the WhatsApp number on this profile \((.+?)\), plus the password you set here\. An email is optional\. Tell them the password in person\. They log in at the Member app link \(More screen, Member app link\)\.$/,'Member is profile ke WhatsApp number ($1) aur yahan set kiya password se login karta hai. Email optional hai. Password unhe khud batayein. Login link: More screen par Member app link.']);
 let busy=false;
 function apply(root){ if(localStorage.getItem('lang')!=='hi'||busy) return; busy=true;
   try{ const w=document.createTreeWalker(root||document.body,NodeFilter.SHOW_TEXT,{acceptNode:n=>{const e=n.parentElement; return e&&!['SCRIPT','STYLE','TEXTAREA','INPUT'].includes(e.tagName)?NodeFilter.FILTER_ACCEPT:NodeFilter.FILTER_REJECT}}); const nodes=[]; let n; while(n=w.nextNode()) nodes.push(n);
