@@ -145,7 +145,7 @@ async function memberView(id){shell('members',skel());
  ${sec('Personal Details',`<table><tr><td>WhatsApp</td><td>${esc(m.whatsapp_number)}</td></tr><tr><td>Date of birth</td><td>${d10(m.dob)}</td></tr><tr><td>Emergency</td><td>${esc(m.emergency_contact||'-')}</td></tr><tr><td>Joined</td><td>${d10(m.joined_on)}</td></tr><tr><td>${t('mfee')}</td><td>${m.effective_monthly_fee_paise!=null?inr(m.effective_monthly_fee_paise)+(m.custom_monthly_fee_paise!=null?' (custom)':' (plan price)'):'-'}</td></tr><tr><td>Plan</td><td>${esc(m.plan_name||'-')} ${m.end_date?'until '+d10(m.end_date)+(expired?' (expired)':''):''}</td></tr></table>`)}
  ${sec('Attendance History',d.attendance.length?`<table>${d.attendance.map(a=>`<tr><td>${d10(a.visit_date)}</td><td>${esc(a.source)}</td></tr>`).join('')}</table>`:empty('No attendance yet.'))}
 
- ${sec('Payment History',d.payments.length?`<table>${d.payments.map(p=>`<tr><td>${d10(p.created_at)}</td><td>${inr(p.amount_paise)}</td><td>${esc(p.method)}</td><td><span class="pill ${p.status==='paid'?'ok':'warn'}">${esc(p.status)}</span></td></tr>`).join('')}</table>`:empty('No payments recorded.'))}
+ ${sec('Payment History',d.payments.length?`<table>${d.payments.map(p=>`<tr><td>${d10(p.paid_at||p.created_at)}</td><td>${inr(p.amount_paise)}</td><td>${esc(p.method)}</td><td><span class="pill ${p.status==='paid'?'ok':'warn'}">${esc(p.status)}</span></td></tr>`).join('')}</table>`:empty('No payments recorded.'))}
  ${sec('Membership History',d.memberships.length?`<table>${d.memberships.map(x=>`<tr><td>${esc(x.plan_name)}</td><td>${d10(x.start_date)} → ${d10(x.end_date)}</td><td>${esc(x.status)}</td></tr>`).join('')}</table>`:empty('None'))}
  ${sec('Absence Records',empty('No absence records yet.'))}
  ${sec('Renewal History',d.memberships.length>1?`<table>${d.memberships.slice(0,-1).map(x=>`<tr><td>${d10(x.start_date)}</td><td>${esc(x.plan_name)}</td><td>${inr(x.fee_paise)}</td></tr>`).join('')}</table>`:empty('No renewals yet.'))}
@@ -362,9 +362,9 @@ async function memberVisits(){ shell('visits',skel(),'My visits');
   const dur=v=>v.seconds_inside?Math.round(v.seconds_inside/60)+' min':(v.check_out_at?'-':'inside');
   $('#v').innerHTML=`<div class="grid money" style="margin-bottom:12px"><div class="tile"><div class="n">${vs.filter(v=>String(v.visit_date).slice(0,7)===mon).length}</div><div class="l">${t('month')}</div></div><div class="tile"><div class="n">${vs.length}</div><div class="l">Last 30</div></div></div>${vs.length?`<div class="card" style="overflow-x:auto"><table><tr><th>Day</th><th>In</th><th>Out</th><th>Time</th></tr>${vs.map(v=>`<tr><td>${d10(v.visit_date)}</td><td>${tm(v.check_in_at)}</td><td>${v.check_out_at?tm(v.check_out_at):'inside'}</td><td>${dur(v)}</td></tr>`).join('')}</table></div>`:`<div class="card empty">No visits yet.</div>`}`;
  }catch(e){ $('#v').innerHTML=errBox(e,'memberVisits()') } }
-async function memberReceipts(){ shell('receipts',skel(),'My receipts');
+async function memberReceipts(){ shell('receipts',skel(),L('My receipts','Mere receipt'));
  try{ const rows=await api('GET','/member/payments'); const paid=rows.filter(r=>r.status==='paid');
-  $('#v').innerHTML=paid.length?paid.map(r=>`<div class="card row sp" data-rc="${r.id}" style="cursor:pointer"><div><b class="amt">${inr(r.amount_paise)}</b><div class="mut">${esc(r.receipt_no||'-')} · ${d10(r.paid_at)}</div></div><div class="mut" style="flex:0 0 auto">${esc(r.method)}</div></div>`).join(''):'<div class="card empty">No receipts yet. A receipt appears here after the gym records your payment.</div>';
+  $('#v').innerHTML=paid.length?paid.map(r=>`<div class="card row sp" data-rc="${r.id}" style="cursor:pointer"><div><b class="amt">${inr(r.amount_paise)}</b><div class="mut">${esc(r.receipt_no||'-')} · ${d10(r.paid_at)}</div></div><div class="mut" style="flex:0 0 auto">${esc(r.method)}</div></div>`).join(''):`<div class="card empty">${L('No receipts yet. A receipt appears here after the gym records your payment.','Abhi koi receipt nahi. Gym aapka payment darj karega, phir receipt yahan dikhegi.')}</div>`;
   document.querySelectorAll('[data-rc]').forEach(e=>e.onclick=()=>receiptSheet(e.dataset.rc));
  }catch(e){ $('#v').innerHTML=errBox(e,'memberReceipts()') } }
 async function receiptSheet(id){ try{ const p=await api('GET','/member/payments/'+id+'/receipt');
@@ -373,11 +373,11 @@ async function receiptSheet(id){ try{ const p=await api('GET','/member/payments/
  document.body.appendChild(m); m.querySelector('#x').onclick=()=>m.remove();
  m.querySelector('#cp').onclick=async()=>{ const txt=`Receipt ${p.receipt_no}\n${p.gym||''}\n${p.full_name}\nAmount: ${inr(p.amount_paise)}\nMethod: ${p.method}\nPaid: ${d10(p.paid_at)}`; try{ await navigator.clipboard.writeText(txt); toast('Copied') }catch(_){ toast('Copy is not allowed on this phone') } };
  }catch(e){ toast(e.message) } }
-async function memberMessages(){ shell('messages',skel(),'Messages');
+async function memberMessages(){ shell('messages',skel(),t('messages'));
  try{ const first=await api('GET','/member/messages');
   if(first.unread) await api('POST','/member/messages/read',{}).catch(()=>{});
   const d=first.unread?await api('GET','/member/messages'):first;
-  $('#v').innerHTML=d.rows.length?d.rows.map(m=>`<div class="card"><div class="row sp"><b>${esc(m.title)}</b>${m.read_at?'':'<span class="pill ok">new</span>'}</div><div class="mut" style="margin-top:4px">${d10(m.created_at)}</div><div style="margin-top:6px;white-space:pre-wrap">${esc(m.body)}</div></div>`).join(''):'<div class="card empty">No messages from the gym yet.</div>';
+  $('#v').innerHTML=d.rows.length?d.rows.map(m=>`<div class="card"><div class="row sp"><b>${esc(m.title)}</b>${m.read_at?'':'<span class="pill ok">new</span>'}</div><div class="mut" style="margin-top:4px">${d10(m.created_at)}</div><div style="margin-top:6px;white-space:pre-wrap">${esc(m.body)}</div></div>`).join(''):'<div class="card empty">'+L('No messages from the gym yet.','Abhi gym ki taraf se koi message nahi.')+'</div>';
  }catch(e){ $('#v').innerHTML=errBox(e,'memberMessages()') } }
 async function gymMessages(){ shell('more',skel(),'Messages to members');
  try{ const rows=await api('GET','/gym-messages');
