@@ -21,6 +21,7 @@ create table gyms (
   min_dwell_seconds int not null default 300,
   working_hours jsonb not null default '{}',
   gstin text,
+  owner_phone text,
   data_retention_days int not null default 730,
   status text not null default 'active' check (status in ('active','suspended','trial','cancelled')),
   created_at timestamptz not null default now(),
