@@ -21,6 +21,6 @@ async function run(app,email,routes){ const cx=await br.createBrowserContext(); 
 const ck=(await fetch(BASE+'/api/login',{method:'POST',headers:H,body:JSON.stringify({email:'owner.a@demo.test',password:'demo1234'})})).headers.get('set-cookie').split(';')[0];
 const mid=(await (await fetch(BASE+'/api/members',{headers:{...H,cookie:ck}})).json())[0].id;
 await run('owner','owner.a@demo.test',['','#/members','#/add','#/plans','#/alerts','#/more','#/attendance','#/payments','#/agent','#/reports','#/member/'+mid,'#/edit/'+mid,'#/onboarding']);
-await run('member','member.a@demo.test',['','#/more']);
+await run('member','member.a@demo.test',['','#/more','#/receipts','#/messages','#/visits']);
 console.log([...left.keys()].map(k=>'ENGLISH LEFT: '+k).join('\n')); console.log(`\nDevanagari nodes: ${dev}; English phrases left: ${left.size}`);
 await br.close(); srv.kill(); process.exit(dev||left.size?1:0);
