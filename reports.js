@@ -5,13 +5,15 @@ const D=v=>v?String(v instanceof Date?v.toISOString():v).slice(0,10):'';
 const T=v=>v?new Date(new Date(v).getTime()+19800000).toISOString().slice(0,16).replace('T',' '):'';
 const R2=p=>p==null?'':(p/100).toFixed(2);
 const OWNER_ONLY=new Set(['revenue','automation','cancelled']);
+// The export must say what the screen says, so a source reads 'QR se' here exactly as it does in the app.
+const SRC={qr:'QR se',manual:'Haath se',gps:'GPS se',whatsapp_self_report:'Member ne bataya'};
 export const TYPES={
   attendance:{title:'Haziri',cols:['Tareekh','Member number','Naam','Aane ka samay (IST)','Jaane ka samay (IST)','Minute','Kahan se'],
     sql:`select a.visit_date,m.member_code,m.full_name,a.check_in_at,a.check_out_at,a.seconds_inside,a.source from attendance a join members m on m.id=a.member_id where a.visit_date between $1 and $2 order by a.visit_date,a.check_in_at`,
-    map:r=>[D(r.visit_date),r.member_code,r.full_name,T(r.check_in_at),r.check_out_at?T(r.check_out_at):'Check-out nahi',r.seconds_inside!=null?Math.round(r.seconds_inside/60):'',r.source]},
-  revenue:{title:'Kamai (sirf chuka hua)',cols:['Dauran','Payment','Cash (INR)','UPI (INR)','Online (INR)','Total (INR)'],
-    sql:`select to_char((paid_at at time zone 'Asia/Kolkata')::date,$3) period,count(*)::int n,sum(amount_paise) filter (where method='cash')::int cash,sum(amount_paise) filter (where method='upi_manual')::int upi,sum(amount_paise) filter (where method='razorpay')::int online,sum(amount_paise)::int total from payments where status='paid' and (paid_at at time zone 'Asia/Kolkata')::date between $1 and $2 group by 1 order by 1`,
-    map:r=>[r.period,r.n,R2(r.cash||0),R2(r.upi||0),R2(r.online||0),R2(r.total)]},
+    map:r=>[D(r.visit_date),r.member_code,r.full_name,T(r.check_in_at),r.check_out_at?T(r.check_out_at):'Check-out nahi',r.seconds_inside!=null?Math.round(r.seconds_inside/60):'',SRC[r.source]||r.source]},
+  revenue:{title:'Kamai (sirf chuka hua)',cols:['Dauran','Payment','Cash (INR)','UPI (INR)','Card (INR)','Online (INR)','Other (INR)','Total (INR)'],
+    sql:`select to_char((paid_at at time zone 'Asia/Kolkata')::date,$3) period,count(*)::int n,sum(amount_paise) filter (where method='cash')::int cash,sum(amount_paise) filter (where method='upi_manual')::int upi,sum(amount_paise) filter (where method='card')::int card,sum(amount_paise) filter (where method='razorpay')::int online,sum(amount_paise) filter (where method='other')::int other,sum(amount_paise)::int total from payments where status='paid' and (paid_at at time zone 'Asia/Kolkata')::date between $1 and $2 group by 1 order by 1`,
+    map:r=>[r.period,r.n,R2(r.cash||0),R2(r.upi||0),R2(r.card||0),R2(r.online||0),R2(r.other||0),R2(r.total)]},
   outstanding:{title:'Baaki payment',cols:['Member number','Naam','Kitna (INR)','Fee kab se'],
     // Money still owed on each member's current membership, not only online payment records that
     // were left pending: the owner sees the same dues here as on the Fees screen.

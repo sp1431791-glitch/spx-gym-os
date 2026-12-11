@@ -84,6 +84,12 @@ const addDays=(s,n)=>{ const d=new Date(s+'T00:00:00Z'); d.setUTCDate(d.getUTCDa
 const APP_ROLES={member:['member'],owner:['owner','staff'],admin:['super_admin']};
 const WRONG_APP={member:'This is a member login. Please use the Member app.',owner:'This is an owner or staff login. Please use the Owner app.',staff:'This is an owner or staff login. Please use the Owner app.',super_admin:'This is the Super Admin login. Please use the Admin app.'};
 async function sessionUser(req){
+  // A tab that arrived through a demo link carries its own token in a header, so opening the member
+  // app in a second tab never signs the owner tab out.
+  const demo=req.headers['x-spx-demo'];
+  if(demo){ const {rows:[d]}=await db.query(`select user_id,expires_at,revoked_at from demo_links where token=$1`,[String(demo).slice(0,80)]);
+    if(!d||d.revoked_at||new Date(d.expires_at)<=new Date()) return null;
+    const {rows:[du]}=await db.query(`select id,gym_id,role,full_name,email,language from users where id=$1 and deleted_at is null`,[d.user_id]); return du||null; }
   const v=unsign(cookies(req).spx); if(!v) return null;
   const [uid,exp]=v.split(':'); if(+exp<Date.now()) return null;
   const {rows:[u]}=await db.query(`select id,gym_id,role,full_name,email,language from users where id=$1 and deleted_at is null`,[uid]); return u||null;
@@ -327,8 +333,8 @@ R('POST','/api/payments/:id/refund-decision',{roles:['owner']},async({u,params,b
     after:()=>audit(u.gym_id,u.id,u.role,b.approve?'REFUND_APPROVED':'REFUND_REJECTED','payments',params.id)};
 });
 R('GET','/api/payments/:id/receipt',{roles:['owner','staff']},async({params})=>({tx:async tx=>{
-  const {rows:[p]}=await tx.query(`select p.receipt_no,p.amount_paise,p.method,p.paid_at,p.status,m.full_name,m.member_code,g.name gym,g.address,g.gstin,pl.name plan,ms.start_date,ms.end_date from payments p join members m on m.id=p.member_id join gyms g on g.id=p.gym_id left join memberships ms on ms.id=p.membership_id left join membership_plans pl on pl.id=ms.plan_id where p.id=$1`,[params.id]);
-  if(!p) throw new HttpErr(404,'Payment not found'); if(!p.receipt_no||!['paid','refund_requested'].includes(p.status)) throw new HttpErr(400,'A receipt exists only for a paid payment'); return p; }}));
+  const {rows:[p]}=await tx.query(`select p.receipt_no,p.amount_paise,p.method,p.paid_at,p.status,p.void_reason,p.voided_at,m.full_name,m.member_code,g.name gym,g.address,g.gstin,pl.name plan,ms.start_date,ms.end_date from payments p join members m on m.id=p.member_id join gyms g on g.id=p.gym_id left join memberships ms on ms.id=p.membership_id left join membership_plans pl on pl.id=ms.plan_id where p.id=$1`,[params.id]);
+  if(!p) throw new HttpErr(404,'Payment not found'); if(!p.receipt_no||!['paid','refund_requested','cancelled'].includes(p.status)) throw new HttpErr(400,'A receipt exists only for a paid payment'); return p; }}));
 // ---------- Fee collection without a gateway: the owner's UPI ID, the member's UPI intent link ----------
 // Nothing here moves money. The member's phone opens their own UPI app; the owner confirms the money arrived.
 const upiLink=(pa,pn,paise,note)=>{ const q=new URLSearchParams({pa,pn:pn||'Gym',am:(paise/100).toFixed(2),cu:'INR',tn:(note||'').slice(0,50)}); return 'upi://pay?'+q.toString(); };
@@ -770,7 +776,7 @@ const server=http.createServer(async(req,res)=>{
         if(left<60) return page(410,'This demo link has expired','Ask for a fresh demo link.');
         await db.query(`update demo_links set uses=uses+1,last_used_at=now() where token=$1`,[d.token]);
         const ttl=Math.min(left,7*86400);
-        res.writeHead(302,{location:'/'+(d.role==='member'?'member':'owner')+'/','cache-control':'no-store','x-robots-tag':'noindex',
+        res.writeHead(302,{location:'/'+(d.role==='member'?'member':'owner')+'/?d='+encodeURIComponent(d.token),'cache-control':'no-store','x-robots-tag':'noindex',
           'set-cookie':`spx=${encodeURIComponent(sign(d.user_id+':'+(Date.now()+ttl*1000)))}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${ttl}${https?'; Secure':''}`});
         return res.end();
       }
