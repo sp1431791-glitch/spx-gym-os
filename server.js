@@ -19,6 +19,7 @@ import {register as registerReports,toCsv,toPdf} from './reports.js';
 import {register as registerFees,feeSummary} from './fees.js';
 import {parseImport,normPhone as strictPhone} from './import.js';
 import {register as registerAdminAuth} from './adminauth.js';
+import {buildExport,fileName} from './exportdata.js';
 import {classify,buildVisits,qrToken,qrStaticToken,verifyQr} from './attendance.js';
 const __dir = path.dirname(new URL(import.meta.url).pathname);
 const PORT = +process.env.PORT || 8080;
@@ -408,6 +409,11 @@ R('POST','/api/members/import',{roles:['owner']},async({u,b})=>{
   await audit(u.gym_id,u.id,u.role,'MEMBERS_IMPORTED','members',null,{added:created.length,failed:failed.length});
   return {data:{created,failed}};
 });
+R('GET','/api/backup/export',{roles:['owner']},async({u})=>{
+  const ex=await buildExport(db,u.gym_id);
+  await audit(u.gym_id,u.id,u.role,'GYM_BACKUP_EXPORTED','gym',u.gym_id,{bytes:JSON.stringify(ex).length,format:ex.format});
+  return {jsonFile:{name:fileName(ex.gym),body:ex}};
+});
 R('GET','/api/members/export.csv',{roles:['owner']},async({u})=>({csv:true,tx:async tx=>{
   const rows=(await tx.query(`${MEMBER_SQL} where m.deleted_at is null order by m.member_code`)).rows;
   const esc=v=>{ v=v==null?'':String(v); if(/^[=+\-@]/.test(v)) v="'"+v; return '"'+v.replace(/"/g,'""')+'"'; }; // CSV injection guard
@@ -636,6 +642,7 @@ const server=http.createServer(async(req,res)=>{
     if(data&&data.photo){ const ext=path.extname(data.photo).slice(1); res.writeHead(200,{'content-type':'image/'+ext,'cache-control':'private, max-age=60'}); return res.end(fs.readFileSync(data.photo)); }
     if(data&&data.columns&&data.fmt&&data.fmt!=='json'){ await audit(u.gym_id,u.id,u.role,'REPORT_EXPORTED','reports',null,{type:data.type,format:data.fmt,from:data.from,to:data.to}); const fn=`spx-${data.type}-${data.from}_${data.to}.${data.fmt}`; if(data.fmt==='csv'){ res.writeHead(200,{'content-type':'text/csv; charset=utf-8','content-disposition':`attachment; filename="${fn}"`}); return res.end(toCsv(data.columns,data.rows)); } res.writeHead(200,{'content-type':'application/pdf','content-disposition':`attachment; filename="${fn}"`}); return res.end(toPdf(data.title,data.sub,data.columns,data.rows)); }
     if(out.csv){ res.writeHead(200,{'content-type':'text/csv; charset=utf-8','content-disposition':'attachment; filename="members.csv"'}); return res.end(data); }
+    if(out.jsonFile){ res.writeHead(200,{'content-type':'application/json; charset=utf-8','content-disposition':'attachment; filename="'+out.jsonFile.name+'"','cache-control':'no-store'}); return res.end(JSON.stringify(out.jsonFile.body)); }
     send(res,200,data===undefined?{ok:true}:data,headers);
   }catch(e){
     if(e instanceof HttpErr) return send(res,e.code,{error:e.message});
