@@ -36,12 +36,19 @@ export const toCsv=(cols,rows)=>'\ufeff'+[cols.map(esc).join(',')].concat(rows.m
 // Small PDF writer: A4, Helvetica, text only, auto page breaks. No Devanagari (Helvetica cannot draw it).
 export function toPdf(title,sub,cols,rows){
   const W=595,H=842,M=36,LH=13; const asc=s=>String(s??'').replace(/[^\x20-\x7e]/g,'?').replace(/[\\()]/g,m=>'\\'+m);
-  const n=cols.length; const cw=(W-2*M)/n; const clip=(s,w)=>{ s=asc(s); const mx=Math.floor(w/4.6); return s.length>mx?s.slice(0,Math.max(1,mx-1))+'.':s; };
+  const n=cols.length;
+  // Widths follow the longest text in each column so nothing is cut short on the page.
+  const longest=cols.map((c,i)=>Math.max(String(c??'').length,...rows.slice(0,400).map(r=>String(r[i]??'').length)));
+  const raw=longest.map(l=>Math.max(6,Math.min(l,44))); const tot=raw.reduce((a,b)=>a+b,0)||1;
+  const cw0=raw.map(v=>Math.max(30,(W-2*M)*v/tot)); const cwt=cw0.reduce((a,b)=>a+b,0)||1;
+  const cws=cw0.map(w=>w*(W-2*M)/cwt);
+  const colx=i=>M+cws.slice(0,i).reduce((a,b)=>a+b,0);
+  const clip=(s,w)=>{ s=asc(s); const mx=Math.floor(w/4.6); return s.length>mx?s.slice(0,Math.max(1,mx-1))+'.':s; };
   const pages=[]; let cur=null; const newPage=()=>{ cur=[]; pages.push(cur); let y=H-M; cur.push(`BT /F2 15 Tf ${M} ${y} Td (${asc(title)}) Tj ET`); y-=16; cur.push(`BT /F1 9 Tf ${M} ${y} Td (${asc(sub)}) Tj ET`); y-=18; head(y); return y-LH; };
-  const head=y=>{ cols.forEach((c,i)=>cur.push(`BT /F2 8 Tf ${M+i*cw} ${y} Td (${clip(c,cw-4)}) Tj ET`)); cur.push(`${M} ${y-3} m ${W-M} ${y-3} l 0.5 w S`); };
+  const head=y=>{ cols.forEach((c,i)=>cur.push(`BT /F2 8 Tf ${colx(i)} ${y} Td (${clip(c,cws[i]-4)}) Tj ET`)); cur.push(`${M} ${y-3} m ${W-M} ${y-3} l 0.5 w S`); };
   let y=newPage();
   if(!rows.length){ cur.push(`BT /F1 10 Tf ${M} ${y} Td (No data for this period.) Tj ET`); }
-  for(const r of rows){ if(y<M+LH){ y=newPage(); } r.forEach((c,i)=>cur.push(`BT /F1 8 Tf ${M+i*cw} ${y} Td (${clip(c,cw-4)}) Tj ET`)); y-=LH; }
+  for(const r of rows){ if(y<M+LH){ y=newPage(); } r.forEach((c,i)=>cur.push(`BT /F1 8 Tf ${colx(i)} ${y} Td (${clip(c,cws[i]-4)}) Tj ET`)); y-=LH; }
   pages.forEach((p,i)=>p.push(`BT /F1 8 Tf ${W-M-60} 20 Td (Page ${i+1} of ${pages.length}) Tj ET`));
   const objs=[]; const add=s=>{ objs.push(s); return objs.length; };
   add('<< /Type /Catalog /Pages 2 0 R >>'); add(''); const f1=add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'), f2=add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>');
