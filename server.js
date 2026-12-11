@@ -43,7 +43,10 @@ const send=(res,code,obj,headers={})=>{ const body=JSON.stringify(obj); if(gzipO
 const body = req => new Promise((ok,no)=>{ const c=[]; let n=0; req.on('data',d=>{n+=d.length; if(n>6e6){no(new Error('too large')); req.destroy();} c.push(d)}); req.on('end',()=>ok(Buffer.concat(c))); });
 class HttpErr extends Error{ constructor(code,msg){super(msg); this.code=code;} }
 const dashCache=new Map();
-const checkLen=(v,d=0)=>{ if(d>6) throw new HttpErr(400,'Input is too deeply nested'); if(typeof v==='string'){ if(v.length>2000) throw new HttpErr(400,'Text is too long (limit 2000 characters)'); } else if(Array.isArray(v)){ if(v.length>500) throw new HttpErr(400,'Too many items'); v.forEach(x=>checkLen(x,d+1)); } else if(v&&typeof v==='object') Object.values(v).forEach(x=>checkLen(x,d+1)); };
+const checkLen=(v,d=0,key='')=>{ if(d>6) throw new HttpErr(400,'Input is too deeply nested');
+  if(typeof v==='string'){ const max=(d===1&&key==='text')?60000:2000; if(v.length>max) throw new HttpErr(400,'Text is too long (limit '+max+' characters)'); }
+  else if(Array.isArray(v)){ if(v.length>500) throw new HttpErr(400,'Too many items'); v.forEach(x=>checkLen(x,d+1)); }
+  else if(v&&typeof v==='object') Object.entries(v).forEach(([k,x])=>checkLen(x,d+1,k)); };
 const need=(c,m)=>{ if(!c) throw new HttpErr(400,m); };
 const hits=new Map();
 function rateLimit(key,max,winMs){ const now=Date.now(); const a=(hits.get(key)||[]).filter(t=>now-t<winMs); a.push(now); hits.set(key,a); if(a.length>max) throw new HttpErr(429,'Too many attempts. Try again later.'); }
